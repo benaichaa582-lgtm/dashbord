@@ -134,6 +134,10 @@ async function importFile() {
     try {
         const res = await fetch('/json/import', { method: 'POST', body: formData });
         const data = await res.json();
+        if (!res.ok) {
+            showToast(data.error || 'Erreur serveur lors de l\'import', 'error');
+            return;
+        }
         showResults(data);
     } catch(e) {
         showToast('Erreur lors de l\'import: ' + e.message, 'error');
@@ -159,26 +163,30 @@ function showResults(data) {
     const prog = document.getElementById('progress-bar');
     prog.style.width = '100%';
 
+    const errors = data.errors || [];
+    const details = data.details || [];
+    const total = data.total || 0;
+    const success = data.success || 0;
+
     const summary = document.getElementById('results-summary');
-    const successRate = data.total > 0 ? Math.round(data.success / data.total * 100) : 0;
-    summary.innerHTML = `<span class="badge badge-green">${data.success} réussies</span>
-        <span class="badge badge-red">${data.errors.length} erreurs</span>
-        <span class="badge badge-blue">${data.total} lignes</span>`;
+    summary.innerHTML = `<span class="badge badge-green">${success} réussies</span>
+        <span class="badge badge-red">${errors.length} erreurs</span>
+        <span class="badge badge-blue">${total} lignes</span>`;
 
     let html = '';
-    if (data.details && data.details.length) {
-        html += '<div class="results-list">' + data.details.map(d =>
+    if (details.length) {
+        html += '<div class="results-list">' + details.map(d =>
             `<div class="result-item success">${d}</div>`
         ).join('') + '</div>';
     }
-    if (data.errors.length) {
-        html += '<div class="results-list">' + data.errors.map(e =>
+    if (errors.length) {
+        html += '<div class="results-list">' + errors.map(e =>
             `<div class="result-item error">${e}</div>`
         ).join('') + '</div>';
     }
     document.getElementById('results-details').innerHTML = html;
 
-    if (data.success > 0) showToast(`Import réussi: ${data.success} opérations traitées`, 'success');
+    if (success > 0) showToast(`Import réussi: ${success} opérations traitées`, 'success');
     card.scrollIntoView({ behavior: 'smooth' });
 }
 </script>
