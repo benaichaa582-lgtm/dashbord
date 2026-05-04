@@ -60,7 +60,7 @@ async function loadStock() {
     const params = new URLSearchParams();
     if (type) params.set('type', type);
     if (search) params.set('search', search);
-    const data = await fetchJSON('/api/stock?' + params);
+    const data = await fetchJSON('/json/stock?' + params);
     if (!data) return;
 
     const tbody = document.getElementById('tbody-stock');
@@ -96,7 +96,7 @@ function typeLabel(t) {
 async function showMouvements(itemId, name) {
     document.getElementById('modal-mvt-title').textContent = `Mouvements — ${name}`;
     document.getElementById('modal-mvt').classList.remove('hidden');
-    const data = await fetchJSON(`/api/stock/movements/${itemId}`);
+    const data = await fetchJSON(`/json/stock/movements/${itemId}`);
     if (!data) return;
     const tbody = document.getElementById('tbody-mvt');
     if (!data.length) { tbody.innerHTML = '<tr><td colspan="7" class="empty-cell">Aucun mouvement</td></tr>'; return; }

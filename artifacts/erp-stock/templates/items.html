@@ -60,7 +60,7 @@
 {% block scripts %}
 <script>
 async function loadItems() {
-    const data = await fetchJSON('/api/items');
+    const data = await fetchJSON('/json/items');
     if (!data) return;
     const tbody = document.getElementById('tbody-items');
     if (!data.length) { tbody.innerHTML = '<tr><td colspan="5" class="empty-cell">Aucun article</td></tr>'; return; }
@@ -105,7 +105,7 @@ async function saveItem(e) {
         shelf_life_days: document.getElementById('item-shelf').value,
         minimum_stock: document.getElementById('item-min').value,
     };
-    const url = id ? `/api/items/${id}` : '/api/items';
+    const url = id ? `/json/items/${id}` : '/json/items';
     const method = id ? 'PUT' : 'POST';
     const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
     const data = await res.json();
@@ -117,7 +117,7 @@ async function saveItem(e) {
 
 async function deleteItem(id, name) {
     if (!confirm(`Supprimer "${name}" ?`)) return;
-    await fetch(`/api/items/${id}`, { method: 'DELETE' });
+    await fetch(`/json/items/${id}`, { method: 'DELETE' });
     showToast('Article supprimé', 'success');
     loadItems();
 }

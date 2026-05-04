@@ -64,7 +64,7 @@ def import_page():
     return render_template('import.html')
 
 
-@import_bp.route('/api/import', methods=['POST'])
+@import_bp.route('/json/import', methods=['POST'])
 def api_import():
     if 'file' not in request.files:
         return jsonify({'error': 'Aucun fichier fourni'}), 400
@@ -200,7 +200,7 @@ def api_import():
     return jsonify(results)
 
 
-@import_bp.route('/api/import/template')
+@import_bp.route('/json/import/template')
 def download_template():
     import io
     from flask import send_file

@@ -88,7 +88,7 @@ async function loadReport() {
         params.set('debut', document.getElementById('date-debut').value);
         params.set('fin', document.getElementById('date-fin').value);
     }
-    const data = await fetchJSON('/api/rapports?' + params);
+    const data = await fetchJSON('/json/rapports?' + params);
     if (!data) return;
 
     document.getElementById('stat-r-entrees').textContent = fmtQty(data.summary.total_entrees);
@@ -123,10 +123,10 @@ async function loadReport() {
 }
 
 function exportExcel() {
-    window.location.href = '/api/rapports/export/excel?periode=' + currentPeriode;
+    window.location.href = '/json/rapports/export/excel?periode=' + currentPeriode;
 }
 function exportPdf() {
-    window.location.href = '/api/rapports/export/pdf?periode=' + currentPeriode;
+    window.location.href = '/json/rapports/export/pdf?periode=' + currentPeriode;
 }
 
 loadReport();

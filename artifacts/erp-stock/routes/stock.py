@@ -10,7 +10,7 @@ def stock():
     return render_template('stock.html')
 
 
-@stock_bp.route('/api/stock')
+@stock_bp.route('/json/stock')
 def api_stock():
     update_lot_statuses()
     conn = get_db()
@@ -44,7 +44,7 @@ def api_stock():
     return jsonify([dict(r) for r in rows])
 
 
-@stock_bp.route('/api/stock/movements/<int:item_id>')
+@stock_bp.route('/json/stock/movements/<int:item_id>')
 def api_movements(item_id):
     conn = get_db()
     rows = conn.execute("""

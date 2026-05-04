@@ -64,7 +64,7 @@ async function loadLots() {
     const params = new URLSearchParams();
     if (currentStatus) params.set('status', currentStatus);
     if (search) params.set('search', search);
-    const data = await fetchJSON('/api/lots?' + params);
+    const data = await fetchJSON('/json/lots?' + params);
     if (!data) return;
 
     const tbody = document.getElementById('tbody-lots');
@@ -110,7 +110,7 @@ async function loadLots() {
 
 async function showTrace(lotId) {
     document.getElementById('modal-trace').classList.remove('hidden');
-    const data = await fetchJSON(`/api/lots/${lotId}/tracabilite`);
+    const data = await fetchJSON(`/json/lots/${lotId}/tracabilite`);
     if (!data) return;
     const lot = data.lot;
     document.getElementById('modal-trace-title').textContent = `Traçabilité — LOT #${lot.id} (${lot.item_name})`;

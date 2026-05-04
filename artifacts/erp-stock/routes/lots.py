@@ -11,7 +11,7 @@ def lots():
     return render_template('lots.html')
 
 
-@lots_bp.route('/api/lots')
+@lots_bp.route('/json/lots')
 def api_lots():
     update_lot_statuses()
     conn = get_db()
@@ -42,7 +42,7 @@ def api_lots():
     return jsonify([dict(r) for r in rows])
 
 
-@lots_bp.route('/api/lots/<int:lot_id>/tracabilite')
+@lots_bp.route('/json/lots/<int:lot_id>/tracabilite')
 def api_tracabilite(lot_id):
     conn = get_db()
     lot = conn.execute("""

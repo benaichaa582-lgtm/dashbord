@@ -11,7 +11,7 @@ def index():
     return render_template('dashboard.html')
 
 
-@dashboard_bp.route('/api/dashboard/stats')
+@dashboard_bp.route('/json/dashboard/stats')
 def dashboard_stats():
     update_lot_statuses()
     conn = get_db()

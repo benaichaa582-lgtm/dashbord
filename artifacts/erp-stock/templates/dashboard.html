@@ -80,7 +80,7 @@
 let chartMvt, chartTypes;
 
 async function loadDashboard() {
-    const data = await fetchJSON('/api/dashboard/stats');
+    const data = await fetchJSON('/json/dashboard/stats');
     if (!data) return;
 
     document.getElementById('stat-articles').textContent = data.total_items;

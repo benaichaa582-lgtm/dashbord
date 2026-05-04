@@ -10,7 +10,7 @@ def production():
     return render_template('production.html')
 
 
-@production_bp.route('/api/production', methods=['GET'])
+@production_bp.route('/json/production', methods=['GET'])
 def api_productions():
     conn = get_db()
     rows = conn.execute("""
@@ -23,7 +23,7 @@ def api_productions():
     return jsonify([dict(r) for r in rows])
 
 
-@production_bp.route('/api/production', methods=['POST'])
+@production_bp.route('/json/production', methods=['POST'])
 def creer_production():
     data = request.get_json()
     product_id = data.get('product_id')
@@ -84,7 +84,7 @@ def creer_production():
     return jsonify({'success': True, 'production_id': prod_id, 'lot_id': lot_id, 'warnings': errors})
 
 
-@production_bp.route('/api/recipes', methods=['GET'])
+@production_bp.route('/json/recipes', methods=['GET'])
 def api_recipes():
     conn = get_db()
     rows = conn.execute("""
@@ -99,7 +99,7 @@ def api_recipes():
     return jsonify([dict(r) for r in rows])
 
 
-@production_bp.route('/api/recipes', methods=['POST'])
+@production_bp.route('/json/recipes', methods=['POST'])
 def create_recipe():
     data = request.get_json()
     conn = get_db()
@@ -121,7 +121,7 @@ def create_recipe():
         return jsonify({'error': str(e)}), 400
 
 
-@production_bp.route('/api/recipes/<int:product_id>', methods=['DELETE'])
+@production_bp.route('/json/recipes/<int:product_id>', methods=['DELETE'])
 def delete_recipe(product_id):
     conn = get_db()
     conn.execute("DELETE FROM recipes WHERE product_id=?", (product_id,))

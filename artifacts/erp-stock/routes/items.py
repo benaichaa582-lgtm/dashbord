@@ -9,7 +9,7 @@ def articles():
     return render_template('items.html')
 
 
-@items_bp.route('/api/items', methods=['GET'])
+@items_bp.route('/json/items', methods=['GET'])
 def api_items():
     conn = get_db()
     rows = conn.execute("SELECT * FROM items ORDER BY name").fetchall()
@@ -17,7 +17,7 @@ def api_items():
     return jsonify([dict(r) for r in rows])
 
 
-@items_bp.route('/api/items', methods=['POST'])
+@items_bp.route('/json/items', methods=['POST'])
 def create_item():
     data = request.get_json()
     if not data or not data.get('name'):
@@ -39,7 +39,7 @@ def create_item():
         return jsonify({'error': str(e)}), 400
 
 
-@items_bp.route('/api/items/<int:item_id>', methods=['PUT'])
+@items_bp.route('/json/items/<int:item_id>', methods=['PUT'])
 def update_item(item_id):
     data = request.get_json()
     conn = get_db()
@@ -58,7 +58,7 @@ def update_item(item_id):
         return jsonify({'error': str(e)}), 400
 
 
-@items_bp.route('/api/items/<int:item_id>', methods=['DELETE'])
+@items_bp.route('/json/items/<int:item_id>', methods=['DELETE'])
 def delete_item(item_id):
     conn = get_db()
     conn.execute("DELETE FROM items WHERE id=?", (item_id,))

@@ -2,7 +2,7 @@
 {% block title %}Import Excel — ERP Stock{% endblock %}
 {% block page_title %}Import Excel{% endblock %}
 {% block topbar_actions %}
-<a href="/api/import/template" class="btn btn-secondary">⬇ Télécharger le modèle Excel</a>
+<a href="/json/import/template" class="btn btn-secondary">⬇ Télécharger le modèle Excel</a>
 {% endblock %}
 
 {% block content %}
@@ -132,7 +132,7 @@ async function importFile() {
     formData.append('file', selectedFile);
 
     try {
-        const res = await fetch('/api/import', { method: 'POST', body: formData });
+        const res = await fetch('/json/import', { method: 'POST', body: formData });
         const data = await res.json();
         showResults(data);
     } catch(e) {

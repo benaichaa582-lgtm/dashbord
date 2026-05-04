@@ -57,7 +57,7 @@ def rapports():
     return render_template('reports.html')
 
 
-@reports_bp.route('/api/rapports')
+@reports_bp.route('/json/rapports')
 def api_rapports():
     periode = request.args.get('periode', 'jour')
     today = date.today()
@@ -76,7 +76,7 @@ def api_rapports():
     return jsonify(get_report_data(d1, d2))
 
 
-@reports_bp.route('/api/rapports/export/excel')
+@reports_bp.route('/json/rapports/export/excel')
 def export_excel():
     import xlsxwriter
     periode = request.args.get('periode', 'jour')
@@ -127,7 +127,7 @@ def export_excel():
                      mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
 
 
-@reports_bp.route('/api/rapports/export/pdf')
+@reports_bp.route('/json/rapports/export/pdf')
 def export_pdf():
     from reportlab.lib.pagesizes import A4, landscape
     from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
