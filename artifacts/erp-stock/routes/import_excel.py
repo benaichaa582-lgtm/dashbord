@@ -97,6 +97,38 @@ def detect_column(df, aliases):
     return None
 
 
+def parse_date_fr(val):
+    """
+    Parse une date en gérant le format français JJ/MM/AAAA en priorité.
+    Retourne une chaîne ISO AAAA-MM-JJ ou None si impossible.
+    """
+    if val is None:
+        return None
+    # Si c'est déjà un objet datetime/date pandas/python, on le convertit directement
+    # sans re-parser (évite l'ambiguïté jour/mois)
+    if hasattr(val, 'year'):  # datetime, date, Timestamp
+        return pd.Timestamp(val).date().isoformat()
+
+    s = str(val).strip()
+    if not s or s.lower() in ('nan', 'none', 'nat', ''):
+        return None
+
+    # Formats explicites JJ/MM/AAAA et JJ-MM-AAAA (format français)
+    for fmt in ('%d/%m/%Y', '%d-%m-%Y', '%d/%m/%y', '%d-%m-%y',
+                '%Y-%m-%d', '%Y/%m/%d', '%d.%m.%Y', '%d.%m.%y'):
+        try:
+            from datetime import datetime as _dt
+            return _dt.strptime(s, fmt).date().isoformat()
+        except ValueError:
+            continue
+
+    # Fallback pandas avec dayfirst=True (JJ en premier)
+    try:
+        return pd.to_datetime(s, dayfirst=True).date().isoformat()
+    except Exception:
+        return None
+
+
 def normalize_operation(val):
     if not val:
         return None
@@ -183,10 +215,10 @@ def api_import():
             if pd.isnull(raw_date):
                 results['errors'].append(f'Ligne {idx+2}: date manquante')
                 continue
-            try:
-                row_date = pd.to_datetime(raw_date).date().isoformat()
-            except:
-                row_date = date.today().isoformat()
+            row_date = parse_date_fr(raw_date)
+            if not row_date:
+                results['errors'].append(f'Ligne {idx+2}: date invalide "{raw_date}" (utilisez JJ/MM/AAAA)')
+                continue
 
             article_name = str(row[col_article]).strip()
             if not article_name or article_name.lower() in ('nan', 'none', ''):
@@ -212,7 +244,7 @@ def api_import():
 
             if op == 'IN':
                 exp_date = (
-                    pd.to_datetime(row_date).date() + timedelta(days=item['shelf_life_days'])
+                    date.fromisoformat(row_date) + timedelta(days=item['shelf_life_days'])
                 ).isoformat()
                 cur = conn.execute("""
                     INSERT INTO stock_lots (item_id, quantity, remaining_quantity, entry_date, expiration_date, status, source)
@@ -239,7 +271,7 @@ def api_import():
 
             elif op == 'PRODUCTION':
                 exp_date = (
-                    pd.to_datetime(row_date).date() + timedelta(days=item['shelf_life_days'])
+                    date.fromisoformat(row_date) + timedelta(days=item['shelf_life_days'])
                 ).isoformat()
                 cur = conn.execute("""
                     INSERT INTO stock_lots (item_id, quantity, remaining_quantity, entry_date, expiration_date, status, source)
