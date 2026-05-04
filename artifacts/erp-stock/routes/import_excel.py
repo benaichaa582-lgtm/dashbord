@@ -129,6 +129,46 @@ def parse_date_fr(val):
         return None
 
 
+
+# ── Aliases pour le format "état de stocks" (une ligne par article) ──────────
+WIDE_ALIASES = {
+    'article':      ['matiere premiere', 'matiere_premiere', 'matierepremiere',
+                     'article', 'produit', 'designation', 'libelle', 'nom',
+                     'ingredient', 'composant', 'mp', 'raw material'],
+    'gamme':        ['gamme', 'categorie', 'famille', 'type', 'classe'],
+    'stock_initial':['stock initial', 'stock_initial', 'stockinitial',
+                     'stock debut', 'stock_debut', 'stock_ouverture',
+                     'stock ouverture', 'ouverture', 'debut'],
+    'entree':       ['entree', 'entrees', 'entree prevue', 'achats',
+                     'approvisionnement', 'livraison', 'reception', 'arrivage'],
+    'production':   ['production propre', 'production_propre', 'productionfab',
+                     'production', 'fabrication', 'prod'],
+    'conso':        ['conso premix', 'conso_premix', 'consommation premix',
+                     'consommation', 'conso', 'consom', 'utilisation',
+                     'consommation totale'],
+    'autres_sorties':['autres sorties', 'autres_sorties', 'autressorties',
+                      'autres sorties', 'sortie', 'sorties', 'divers sorties',
+                      'sortie diverse', 'transfert'],
+    'stock_final':  ['stock final', 'stock_final', 'stockfinal',
+                     'stock cloture', 'stock_cloture', 'cloture', 'final'],
+}
+
+
+def detect_wide_format(df):
+    """Détecte si le fichier est au format 'état de stocks' (large).
+    Retourne un dict {champ: colonne_originale} ou None si format mouvement."""
+    found = {}
+    for field, aliases in WIDE_ALIASES.items():
+        col = detect_column(df, aliases)
+        if col:
+            found[field] = col
+    # Format large si on trouve article + au moins 2 colonnes de quantité
+    qty_fields = {'entree', 'production', 'conso', 'autres_sorties', 'stock_initial', 'stock_final'}
+    has_article = 'article' in found
+    has_qty = len(qty_fields & set(found.keys())) >= 2
+    return found if (has_article and has_qty) else None
+
+
 def normalize_operation(val):
     if not val:
         return None
@@ -141,23 +181,51 @@ def normalize_operation(val):
     return None
 
 
-def get_or_create_item(conn, name, shelf_life=30):
+def get_or_create_item(conn, name, gamme=None, shelf_life=30):
     name = str(name).strip()
     row = conn.execute("SELECT * FROM items WHERE LOWER(name)=LOWER(?)", (name,)).fetchone()
     if row:
         return dict(row)
+    item_type = 'RAW'
     conn.execute("""
         INSERT INTO items (name, type, shelf_life_days, minimum_stock)
-        VALUES (?, 'RAW', ?, 0)
-    """, (name, shelf_life))
+        VALUES (?, ?, ?, 0)
+    """, (name, item_type, shelf_life))
     conn.commit()
     row = conn.execute("SELECT * FROM items WHERE LOWER(name)=LOWER(?)", (name,)).fetchone()
     return dict(row)
 
 
+def safe_qty(val):
+    """Convertit une valeur en float ≥ 0, retourne 0 si invalide/NaN."""
+    try:
+        if pd.isnull(val):
+            return 0.0
+        v = float(str(val).replace(' ', '').replace(',', '.'))
+        return max(0.0, v)
+    except Exception:
+        return 0.0
+
+
+def insert_movement(conn, item_id, op_type, qty, row_date, shelf_life_days, source='excel'):
+    """Insère un lot + mouvement. Retourne (lot_id, exp_date)."""
+    exp_date = (date.fromisoformat(row_date) + timedelta(days=shelf_life_days)).isoformat()
+    cur = conn.execute("""
+        INSERT INTO stock_lots (item_id, quantity, remaining_quantity,
+                                entry_date, expiration_date, status, source)
+        VALUES (?, ?, ?, ?, ?, 'VALID', ?)
+    """, (item_id, qty, qty, row_date, exp_date, source))
+    lot_id = cur.lastrowid
+    conn.execute("""
+        INSERT INTO stock_movements (item_id, lot_id, type, quantity, date, source)
+        VALUES (?, ?, 'IN', ?, ?, ?)
+    """, (item_id, lot_id, qty, row_date, source))
+    return lot_id, exp_date
+
+
 @import_bp.route('/import')
 def import_page():
-    return render_template('import.html')
+    return render_template('import.html', today=date.today().isoformat())
 
 
 @import_bp.route('/json/import', methods=['POST'])
@@ -180,33 +248,156 @@ def api_import():
         if ext == '.csv':
             df = pd.read_csv(filepath)
         else:
-            df = pd.read_excel(filepath)
+            # header=None d'abord pour chercher la vraie ligne d'en-tête
+            df_raw = pd.read_excel(filepath, header=None)
+            # Trouver la première ligne contenant suffisamment de texte non-NaN
+            header_row = 0
+            for i, row in df_raw.iterrows():
+                non_null = row.dropna().astype(str).str.strip()
+                non_null = non_null[non_null != '']
+                if len(non_null) >= 3:
+                    header_row = i
+                    break
+            df = pd.read_excel(filepath, header=header_row)
     except Exception as e:
         return jsonify({'error': f'Erreur lecture fichier: {str(e)}'}), 400
 
     df.columns = [str(c).strip() for c in df.columns]
+    # Supprimer colonnes et lignes entièrement vides
+    df = df.dropna(how='all', axis=1).dropna(how='all', axis=0)
+    df = df.reset_index(drop=True)
 
-    col_date = detect_column(df, COLUMN_ALIASES['date'])
+    # ── Détection du format ──────────────────────────────────────────────────
+    wide_cols = detect_wide_format(df)
+    if wide_cols:
+        return _import_wide(df, wide_cols)
+    else:
+        return _import_long(df)
+
+def _import_wide(df, wide_cols):
+    """
+    Traite un fichier 'état de stocks' (une ligne par article, colonnes multiples).
+    La date du rapport vient du paramètre POST 'report_date'.
+    """
+    report_date_raw = request.form.get('report_date', '').strip()
+    report_date = parse_date_fr(report_date_raw) if report_date_raw else date.today().isoformat()
+
+    col_article       = wide_cols.get('article')
+    col_gamme         = wide_cols.get('gamme')
+    col_entree        = wide_cols.get('entree')
+    col_production    = wide_cols.get('production')
+    col_conso         = wide_cols.get('conso')
+    col_autres        = wide_cols.get('autres_sorties')
+    col_stock_initial = wide_cols.get('stock_initial')
+
+    results = {'success': 0, 'errors': [], 'details': [],
+               'format': 'etat_stocks', 'date_rapport': report_date}
+    conn = get_db()
+
+    for idx, row in df.iterrows():
+        try:
+            article_name = str(row[col_article]).strip() if col_article else ''
+            if not article_name or article_name.lower() in ('nan', 'none', '', '#'):
+                continue
+
+            gamme = str(row[col_gamme]).strip() if col_gamme and col_gamme in df.columns else None
+            item  = get_or_create_item(conn, article_name, gamme=gamme)
+
+            ops_done = []
+
+            # ── Stock initial → lot d'ouverture ───────────────────────────
+            if col_stock_initial:
+                qty_init = safe_qty(row.get(col_stock_initial, 0))
+                if qty_init > 0:
+                    lot_id, exp = insert_movement(
+                        conn, item['id'], 'IN', qty_init, report_date,
+                        item['shelf_life_days'], source='excel_init')
+                    ops_done.append(f'Stock initial {qty_init}→LOT#{lot_id}')
+
+            # ── Entrée ────────────────────────────────────────────────────
+            if col_entree:
+                qty_in = safe_qty(row.get(col_entree, 0))
+                if qty_in > 0:
+                    lot_id, exp = insert_movement(
+                        conn, item['id'], 'IN', qty_in, report_date,
+                        item['shelf_life_days'], source='excel')
+                    ops_done.append(f'Entrée {qty_in}→LOT#{lot_id} exp.{exp}')
+
+            # ── Production propre ─────────────────────────────────────────
+            if col_production:
+                qty_prod = safe_qty(row.get(col_production, 0))
+                if qty_prod > 0:
+                    lot_id, exp = insert_movement(
+                        conn, item['id'], 'PRODUCTION', qty_prod, report_date,
+                        item['shelf_life_days'], source='excel')
+                    conn.execute("""
+                        INSERT INTO productions (product_id, quantity, date, notes)
+                        VALUES (?, ?, ?, 'Import Excel')
+                    """, (item['id'], qty_prod, report_date))
+                    ops_done.append(f'Production {qty_prod}→LOT#{lot_id}')
+
+            # Valider les lots créés AVANT les déductions FIFO
+            conn.commit()
+
+            # ── Conso premix ──────────────────────────────────────────────
+            if col_conso:
+                qty_conso = safe_qty(row.get(col_conso, 0))
+                if qty_conso > 0:
+                    leftover = deduct_from_lots_fifo(item['id'], qty_conso, report_date, 'excel')
+                    if leftover > 0:
+                        results['errors'].append(
+                            f'⚠️ {article_name}: conso premix partielle ({leftover:.1f} non déduit — stock réel insuffisant)')
+                    ops_done.append(f'Conso premix -{qty_conso}')
+
+            # ── Autres sorties ────────────────────────────────────────────
+            if col_autres:
+                qty_autres = safe_qty(row.get(col_autres, 0))
+                if qty_autres > 0:
+                    leftover = deduct_from_lots_fifo(item['id'], qty_autres, report_date, 'excel')
+                    if leftover > 0:
+                        results['errors'].append(
+                            f'⚠️ {article_name}: autres sorties partielles ({leftover:.1f} non déduit)')
+                    ops_done.append(f'Autres sorties -{qty_autres}')
+
+            conn.commit()
+
+            if ops_done:
+                results['details'].append(f'✅ {article_name} — ' + ' | '.join(ops_done))
+                results['success'] += 1
+
+        except Exception as e:
+            results['errors'].append(f'Ligne {idx+2} ({row.get(col_article,"?")}): {str(e)}')
+
+    conn.close()
+    results['total'] = len(df)
+    results['colonnes_detectees'] = {k: v for k, v in wide_cols.items()}
+    return jsonify(results)
+
+
+def _import_long(df):
+    """
+    Traite un fichier de mouvements (une ligne = un mouvement).
+    Colonnes requises: date, article, quantite, operation.
+    """
+    col_date    = detect_column(df, COLUMN_ALIASES['date'])
     col_article = detect_column(df, COLUMN_ALIASES['article'])
-    col_qte = detect_column(df, COLUMN_ALIASES['quantite'])
-    col_op = detect_column(df, COLUMN_ALIASES['operation'])
+    col_qte     = detect_column(df, COLUMN_ALIASES['quantite'])
+    col_op      = detect_column(df, COLUMN_ALIASES['operation'])
 
     missing = []
-    if not col_date: missing.append('date')
+    if not col_date:    missing.append('date')
     if not col_article: missing.append('article/produit')
-    if not col_qte: missing.append('quantité')
-    if not col_op: missing.append('opération/type')
+    if not col_qte:     missing.append('quantité')
+    if not col_op:      missing.append('opération/type')
 
     if missing:
         return jsonify({
-            'error': f'Colonnes introuvables: {", ".join(missing)}. '
-                     f'Colonnes détectées dans votre fichier : {list(df.columns)}. '
-                     f'Renommez vos colonnes ou téléchargez le modèle.',
+            'error': f'Colonnes introuvables: {", ".join(missing)}.',
             'colonnes_detectees': list(df.columns),
             'colonnes_manquantes': missing,
         }), 400
 
-    results = {'success': 0, 'errors': [], 'details': []}
+    results = {'success': 0, 'errors': [], 'details': [], 'format': 'mouvements'}
     conn = get_db()
 
     for idx, row in df.iterrows():
@@ -217,7 +408,8 @@ def api_import():
                 continue
             row_date = parse_date_fr(raw_date)
             if not row_date:
-                results['errors'].append(f'Ligne {idx+2}: date invalide "{raw_date}" (utilisez JJ/MM/AAAA)')
+                results['errors'].append(
+                    f'Ligne {idx+2}: date invalide "{raw_date}" (utilisez JJ/MM/AAAA)')
                 continue
 
             article_name = str(row[col_article]).strip()
@@ -243,52 +435,33 @@ def api_import():
             item = get_or_create_item(conn, article_name)
 
             if op == 'IN':
-                exp_date = (
-                    date.fromisoformat(row_date) + timedelta(days=item['shelf_life_days'])
-                ).isoformat()
-                cur = conn.execute("""
-                    INSERT INTO stock_lots (item_id, quantity, remaining_quantity, entry_date, expiration_date, status, source)
-                    VALUES (?, ?, ?, ?, ?, 'VALID', 'excel')
-                """, (item['id'], qty, qty, row_date, exp_date))
-                lot_id = cur.lastrowid
-                conn.execute("""
-                    INSERT INTO stock_movements (item_id, lot_id, type, quantity, date, source)
-                    VALUES (?, ?, 'IN', ?, ?, 'excel')
-                """, (item['id'], lot_id, qty, row_date))
+                lot_id, exp_date = insert_movement(
+                    conn, item['id'], 'IN', qty, row_date, item['shelf_life_days'])
                 conn.commit()
-                results['details'].append(f'✅ Ligne {idx+2}: ENTRÉE {qty} de "{article_name}" — LOT #{lot_id} exp. {exp_date}')
+                results['details'].append(
+                    f'✅ Ligne {idx+2}: ENTRÉE {qty} "{article_name}" — LOT#{lot_id} exp.{exp_date}')
                 results['success'] += 1
 
             elif op == 'OUT':
                 leftover = deduct_from_lots_fifo(item['id'], qty, row_date, 'excel')
                 if leftover > 0:
                     results['errors'].append(
-                        f'⚠️ Ligne {idx+2}: stock insuffisant pour "{article_name}" — {leftover} unités non déduites'
-                    )
+                        f'⚠️ Ligne {idx+2}: stock insuffisant "{article_name}" — {leftover} non déduit')
                 else:
-                    results['details'].append(f'✅ Ligne {idx+2}: SORTIE {qty} de "{article_name}" (FIFO)')
+                    results['details'].append(
+                        f'✅ Ligne {idx+2}: SORTIE {qty} "{article_name}" (FIFO)')
                 results['success'] += 1
 
             elif op == 'PRODUCTION':
-                exp_date = (
-                    date.fromisoformat(row_date) + timedelta(days=item['shelf_life_days'])
-                ).isoformat()
-                cur = conn.execute("""
-                    INSERT INTO stock_lots (item_id, quantity, remaining_quantity, entry_date, expiration_date, status, source)
-                    VALUES (?, ?, ?, ?, ?, 'VALID', 'excel')
-                """, (item['id'], qty, qty, row_date, exp_date))
-                lot_id = cur.lastrowid
+                lot_id, exp_date = insert_movement(
+                    conn, item['id'], 'PRODUCTION', qty, row_date, item['shelf_life_days'])
                 conn.execute("""
-                    INSERT INTO stock_movements (item_id, lot_id, type, quantity, date, source)
-                    VALUES (?, ?, 'IN', ?, ?, 'excel')
-                """, (item['id'], lot_id, qty, row_date))
-
-                prod_cur = conn.execute("""
                     INSERT INTO productions (product_id, quantity, date, notes)
                     VALUES (?, ?, ?, 'Import Excel')
                 """, (item['id'], qty, row_date))
                 conn.commit()
-                results['details'].append(f'✅ Ligne {idx+2}: PRODUCTION {qty} de "{article_name}" — LOT #{lot_id}')
+                results['details'].append(
+                    f'✅ Ligne {idx+2}: PRODUCTION {qty} "{article_name}" — LOT#{lot_id}')
                 results['success'] += 1
 
         except Exception as e:
@@ -303,14 +476,65 @@ def api_import():
 def download_template():
     import io
     from flask import send_file
-    df = pd.DataFrame({
-        'date': ['2024-01-15', '2024-01-15', '2024-01-16', '2024-01-16'],
-        'article': ['Maïs', 'Soja', 'Maïs', 'Premix_Poulet'],
-        'quantite': [5000, 2000, 1000, 500],
-        'operation': ['entrée', 'entrée', 'sortie', 'production']
-    })
+    import openpyxl
+    from openpyxl.styles import Font, PatternFill, Alignment
+    from openpyxl.utils import get_column_letter
+
+    wb = openpyxl.Workbook()
+
+    # ── Feuille 1 : Format état de stocks ────────────────────────────────────
+    ws1 = wb.active
+    ws1.title = 'Etat de Stocks'
+
+    header1 = ['N°', 'GAMME', 'MATIERE PREMIERE',
+                'STOCK INITIAL', 'PRODUCTION PROPRE', 'ENTREE',
+                'CONSO PREMIX', 'AUTRES SORTIES', 'STOCK FINAL']
+    data1 = [
+        [1, 'Céréales',  'MAIS',             1055814, 65180, 20978, 27726, 0, 1013366],
+        [2, 'Céréales',  'BLE',              27490,   0,     0,     0,     0, 27490],
+        [3, 'Vitamines', 'VITAMINE A',       3362,    0,     0,     3,     0, 3359],
+        [4, 'Minéraux',  'PHOSPHATE BICALCIQUE', 840, 0,     0,     0,     0, 840],
+        [5, 'Enzymes',   'ROVABIO',          192,     0,     60,    0,     0, 252],
+    ]
+
+    header_fill = PatternFill('solid', fgColor='1F4E79')
+    header_font = Font(color='FFFFFF', bold=True)
+    for ci, h in enumerate(header1, 1):
+        cell = ws1.cell(row=1, column=ci, value=h)
+        cell.fill = header_fill
+        cell.font = header_font
+        cell.alignment = Alignment(horizontal='center', wrap_text=True)
+    for ri, row in enumerate(data1, 2):
+        for ci, val in enumerate(row, 1):
+            ws1.cell(row=ri, column=ci, value=val)
+    for ci in range(1, len(header1)+1):
+        ws1.column_dimensions[get_column_letter(ci)].width = 18
+    ws1.row_dimensions[1].height = 30
+
+    # ── Feuille 2 : Format mouvements ────────────────────────────────────────
+    ws2 = wb.create_sheet('Mouvements')
+    header2 = ['date', 'article', 'quantite', 'operation']
+    data2 = [
+        ['28/04/2026', 'MAIS',            5000, 'entrée'],
+        ['28/04/2026', 'SOJA',            2000, 'entrée'],
+        ['28/04/2026', 'MAIS',            1000, 'sortie'],
+        ['28/04/2026', 'VITAMINE A',       500, 'production'],
+        ['28/04/2026', 'PHOSPHATE BICALCIQUE', 300, 'sortie'],
+    ]
+    header_fill2 = PatternFill('solid', fgColor='2D6A4F')
+    for ci, h in enumerate(header2, 1):
+        cell = ws2.cell(row=1, column=ci, value=h)
+        cell.fill = header_fill2
+        cell.font = Font(color='FFFFFF', bold=True)
+        cell.alignment = Alignment(horizontal='center')
+    for ri, row in enumerate(data2, 2):
+        for ci, val in enumerate(row, 1):
+            ws2.cell(row=ri, column=ci, value=val)
+    for ci in range(1, len(header2)+1):
+        ws2.column_dimensions[get_column_letter(ci)].width = 22
+
     buf = io.BytesIO()
-    df.to_excel(buf, index=False, engine='openpyxl')
+    wb.save(buf)
     buf.seek(0)
-    return send_file(buf, as_attachment=True, download_name='modele_import.xlsx',
+    return send_file(buf, as_attachment=True, download_name='modele_import_erp.xlsx',
                      mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')

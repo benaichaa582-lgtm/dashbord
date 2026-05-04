@@ -34,6 +34,14 @@
                     <span id="file-name"></span>
                     <button onclick="clearFile()" class="btn-icon">✕</button>
                 </div>
+                <div class="form-group" style="margin:12px 0">
+                    <label for="report-date" style="font-weight:600;font-size:.85rem;display:block;margin-bottom:4px">
+                        Date du rapport <span style="color:#718096;font-weight:400">(pour l'état de stocks — optionnel)</span>
+                    </label>
+                    <input type="date" id="report-date" class="form-control"
+                           style="max-width:200px;padding:6px 10px;border:1px solid #e2e8f0;border-radius:6px"
+                           value="{{ today }}">
+                </div>
                 <button class="btn btn-primary btn-lg" id="btn-import" onclick="importFile()">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18">
                         <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/>
@@ -53,47 +61,57 @@
     </div>
 
     <div class="card">
-        <div class="card-header"><h3>Format attendu</h3></div>
+        <div class="card-header"><h3>Formats supportés</h3></div>
         <div class="card-body">
-            <p class="help-text">Colonnes reconnues automatiquement (avec ou sans accents, majuscules/minuscules) :</p>
-            <div class="table-wrap">
+
+            <p style="font-weight:600;color:#2d6a4f;margin-bottom:6px">
+                ✅ Format 1 — État de stocks (votre format EDDIK)
+            </p>
+            <p class="help-text" style="margin-bottom:8px">
+                Une ligne par matière première, plusieurs colonnes de quantités. Le système détecte automatiquement ce format.
+            </p>
+            <div class="table-wrap" style="margin-bottom:16px">
                 <table class="table">
-                    <thead><tr><th>Colonne</th><th>Noms acceptés (exemples)</th><th>Valeurs acceptées</th></tr></thead>
+                    <thead><tr><th>Colonne</th><th>Noms reconnus</th></tr></thead>
                     <tbody>
-                        <tr>
-                            <td><strong>Date</strong></td>
-                            <td>date, jour, day, date_mouvement, date_operation</td>
-                            <td>2024-01-15, 15/01/2024</td>
-                        </tr>
-                        <tr>
-                            <td><strong>Article</strong></td>
-                            <td>article, produit, matiere, designation, libelle, nom, ingredient, reference, code_article, mp</td>
-                            <td>Maïs, Soja, Premix…</td>
-                        </tr>
-                        <tr>
-                            <td><strong>Quantité</strong></td>
-                            <td>quantite, quantité, qty, qte, poids, weight, tonnage, masse</td>
-                            <td>500, 1200.5, 2.75</td>
-                        </tr>
-                        <tr>
-                            <td><strong>Opération</strong></td>
-                            <td>operation, type, mouvement, sens, nature, flux</td>
-                            <td>
-                                <em>Entrée :</em> entrée, réception, achat, livraison, arrivage<br>
-                                <em>Sortie :</em> sortie, consommation, retrait, prélèvement<br>
-                                <em>Production :</em> production, fabrication, prod
-                            </td>
-                        </tr>
+                        <tr><td><strong>Matière première</strong></td><td>MATIERE PREMIERE, article, produit, désignation, libellé, MP…</td></tr>
+                        <tr><td><strong>Gamme</strong></td><td>GAMME, catégorie, famille (optionnel)</td></tr>
+                        <tr><td><strong>Stock initial</strong></td><td>STOCK INITIAL, stock debut, ouverture</td></tr>
+                        <tr><td><strong>Entrée</strong></td><td>ENTREE, entrées, réception, livraison, arrivage</td></tr>
+                        <tr><td><strong>Production</strong></td><td>PRODUCTION PROPRE, production, fabrication</td></tr>
+                        <tr><td><strong>Conso premix</strong></td><td>CONSO PREMIX, consommation, conso, utilisation</td></tr>
+                        <tr><td><strong>Autres sorties</strong></td><td>AUTRES SORTIES, sorties, transfert</td></tr>
+                        <tr><td><strong>Stock final</strong></td><td>STOCK FINAL, clôture (lecture seule)</td></tr>
                     </tbody>
                 </table>
             </div>
+
+            <hr style="margin:16px 0;border:none;border-top:1px solid #e2e8f0">
+
+            <p style="font-weight:600;color:#2b4c8c;margin-bottom:6px">
+                📋 Format 2 — Mouvements (une ligne = une opération)
+            </p>
+            <p class="help-text" style="margin-bottom:8px">4 colonnes requises :</p>
+            <div class="table-wrap" style="margin-bottom:16px">
+                <table class="table">
+                    <thead><tr><th>Colonne</th><th>Noms reconnus</th><th>Valeurs</th></tr></thead>
+                    <tbody>
+                        <tr><td><strong>Date</strong></td><td>date, jour, day</td><td>28/04/2026, 2026-04-28</td></tr>
+                        <tr><td><strong>Article</strong></td><td>article, produit, matiere, nom…</td><td>Maïs, Soja…</td></tr>
+                        <tr><td><strong>Quantité</strong></td><td>quantite, qty, qte, poids, tonnage…</td><td>500, 1200.5</td></tr>
+                        <tr><td><strong>Opération</strong></td><td>operation, type, mouvement, sens…</td>
+                            <td>entrée / sortie / production</td></tr>
+                    </tbody>
+                </table>
+            </div>
+
             <div class="info-box">
                 <p><strong>Logique FIFO automatique :</strong></p>
                 <ul>
-                    <li>Entrée → Crée un nouveau lot avec date d'expiration automatique</li>
-                    <li>Sortie → Déduit des lots les plus anciens en premier</li>
-                    <li>Production → Crée un lot produit fini</li>
-                    <li>Article inconnu → Créé automatiquement (DLC: 30 jours)</li>
+                    <li>Entrée / Stock initial → Crée un nouveau lot (DLC auto)</li>
+                    <li>Conso / Sortie → Déduit des lots les plus anciens en premier</li>
+                    <li>Production propre → Lot produit fini + enregistrement production</li>
+                    <li>Article inconnu → Créé automatiquement (DLC : 30 jours)</li>
                 </ul>
             </div>
         </div>
@@ -150,6 +168,8 @@ async function importFile() {
 
     const formData = new FormData();
     formData.append('file', selectedFile);
+    const reportDate = document.getElementById('report-date').value;
+    if (reportDate) formData.append('report_date', reportDate);
 
     try {
         const res = await fetch('/json/import', { method: 'POST', body: formData });
@@ -212,15 +232,21 @@ function showResults(data) {
     const prog = document.getElementById('progress-bar');
     prog.style.width = '100%';
 
-    const errors = data.errors || [];
+    const errors  = data.errors  || [];
     const details = data.details || [];
-    const total = data.total || 0;
+    const total   = data.total   || 0;
     const success = data.success || 0;
+    const fmt     = data.format === 'etat_stocks'
+        ? `<span class="badge" style="background:#2d6a4f;color:#fff">État de stocks</span>`
+        : `<span class="badge" style="background:#2b4c8c;color:#fff">Mouvements</span>`;
+    const dateInfo = data.date_rapport
+        ? `<span class="badge badge-blue">Date: ${data.date_rapport}</span>` : '';
 
-    const summary = document.getElementById('results-summary');
-    summary.innerHTML = `<span class="badge badge-green">${success} réussies</span>
-        <span class="badge badge-red">${errors.length} erreurs</span>
-        <span class="badge badge-blue">${total} lignes</span>`;
+    document.getElementById('results-summary').innerHTML =
+        `${fmt} ${dateInfo}
+         <span class="badge badge-green">${success} articles traités</span>
+         <span class="badge badge-red">${errors.length} erreurs</span>
+         <span class="badge badge-blue">${total} lignes lues</span>`;
 
     let html = '';
     if (details.length) {
@@ -233,9 +259,9 @@ function showResults(data) {
             `<div class="result-item error">${e}</div>`
         ).join('') + '</div>';
     }
-    document.getElementById('results-details').innerHTML = html;
+    document.getElementById('results-details').innerHTML = html || '<p style="color:#718096">Aucun résultat.</p>';
 
-    if (success > 0) showToast(`Import réussi: ${success} opérations traitées`, 'success');
+    if (success > 0) showToast(`Import réussi — ${success} article(s) traité(s)`, 'success');
     card.scrollIntoView({ behavior: 'smooth' });
 }
 </script>
