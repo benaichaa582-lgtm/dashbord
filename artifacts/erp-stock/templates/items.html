@@ -1,0 +1,127 @@
+{% extends "base.html" %}
+{% block title %}Articles — ERP Stock{% endblock %}
+{% block page_title %}Articles{% endblock %}
+{% block topbar_actions %}
+<button class="btn btn-primary" onclick="showAddModal()">+ Nouvel article</button>
+{% endblock %}
+
+{% block content %}
+<div class="card">
+    <div class="table-wrap">
+        <table class="table">
+            <thead>
+                <tr><th>Nom</th><th>Type</th><th>DLC (jours)</th><th>Stock minimum</th><th>Actions</th></tr>
+            </thead>
+            <tbody id="tbody-items">
+                <tr><td colspan="5" class="loading-cell">Chargement…</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div id="modal-item" class="modal-overlay hidden">
+    <div class="modal-box">
+        <div class="modal-header">
+            <h3 id="modal-item-title">Nouvel article</h3>
+            <button onclick="document.getElementById('modal-item').classList.add('hidden')" class="modal-close">&times;</button>
+        </div>
+        <form id="form-item" onsubmit="saveItem(event)">
+            <input type="hidden" id="item-id">
+            <div class="form-group">
+                <label>Nom de l'article *</label>
+                <input type="text" id="item-name" class="form-input" required placeholder="Ex: Maïs, Soja…">
+            </div>
+            <div class="form-group">
+                <label>Type</label>
+                <select id="item-type" class="form-input">
+                    <option value="RAW">Matière première (RAW)</option>
+                    <option value="PREMIX">Prémix (PREMIX)</option>
+                    <option value="PRODUCT">Produit fini (PRODUCT)</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label>Durée de vie (jours) *</label>
+                <input type="number" id="item-shelf" class="form-input" required min="1" value="30">
+                <small>Utilisé pour calculer automatiquement la date d'expiration</small>
+            </div>
+            <div class="form-group">
+                <label>Stock minimum</label>
+                <input type="number" id="item-min" class="form-input" min="0" step="0.1" value="0">
+            </div>
+            <div class="form-actions">
+                <button type="button" class="btn btn-secondary" onclick="document.getElementById('modal-item').classList.add('hidden')">Annuler</button>
+                <button type="submit" class="btn btn-primary">Enregistrer</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function loadItems() {
+    const data = await fetchJSON('/api/items');
+    if (!data) return;
+    const tbody = document.getElementById('tbody-items');
+    if (!data.length) { tbody.innerHTML = '<tr><td colspan="5" class="empty-cell">Aucun article</td></tr>'; return; }
+    tbody.innerHTML = data.map(item => `<tr>
+        <td><strong>${item.name}</strong></td>
+        <td><span class="badge badge-type-${item.type.toLowerCase()}">${item.type}</span></td>
+        <td>${item.shelf_life_days} jours</td>
+        <td>${item.minimum_stock}</td>
+        <td>
+            <button class="btn btn-sm btn-secondary" onclick="editItem(${item.id},'${item.name}','${item.type}',${item.shelf_life_days},${item.minimum_stock})">Modifier</button>
+            <button class="btn btn-sm btn-danger" onclick="deleteItem(${item.id},'${item.name}')">Supprimer</button>
+        </td>
+    </tr>`).join('');
+}
+
+function showAddModal() {
+    document.getElementById('modal-item-title').textContent = 'Nouvel article';
+    document.getElementById('item-id').value = '';
+    document.getElementById('item-name').value = '';
+    document.getElementById('item-type').value = 'RAW';
+    document.getElementById('item-shelf').value = 30;
+    document.getElementById('item-min').value = 0;
+    document.getElementById('modal-item').classList.remove('hidden');
+}
+
+function editItem(id, name, type, shelf, minStock) {
+    document.getElementById('modal-item-title').textContent = 'Modifier l\'article';
+    document.getElementById('item-id').value = id;
+    document.getElementById('item-name').value = name;
+    document.getElementById('item-type').value = type;
+    document.getElementById('item-shelf').value = shelf;
+    document.getElementById('item-min').value = minStock;
+    document.getElementById('modal-item').classList.remove('hidden');
+}
+
+async function saveItem(e) {
+    e.preventDefault();
+    const id = document.getElementById('item-id').value;
+    const payload = {
+        name: document.getElementById('item-name').value,
+        type: document.getElementById('item-type').value,
+        shelf_life_days: document.getElementById('item-shelf').value,
+        minimum_stock: document.getElementById('item-min').value,
+    };
+    const url = id ? `/api/items/${id}` : '/api/items';
+    const method = id ? 'PUT' : 'POST';
+    const res = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    const data = await res.json();
+    if (data.error) { showToast(data.error, 'error'); return; }
+    document.getElementById('modal-item').classList.add('hidden');
+    showToast('Article enregistré', 'success');
+    loadItems();
+}
+
+async function deleteItem(id, name) {
+    if (!confirm(`Supprimer "${name}" ?`)) return;
+    await fetch(`/api/items/${id}`, { method: 'DELETE' });
+    showToast('Article supprimé', 'success');
+    loadItems();
+}
+
+loadItems();
+</script>
+{% endblock %}

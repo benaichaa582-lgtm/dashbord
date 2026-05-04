@@ -1,0 +1,117 @@
+{% extends "base.html" %}
+{% block title %}Stock — ERP Stock{% endblock %}
+{% block page_title %}Stock actuel{% endblock %}
+{% block topbar_actions %}
+<select id="filter-type" class="select-input" onchange="loadStock()">
+    <option value="">Tous les types</option>
+    <option value="RAW">Matières premières</option>
+    <option value="PREMIX">Prémix</option>
+    <option value="PRODUCT">Produits finis</option>
+</select>
+<input type="search" id="search-input" class="search-input" placeholder="Rechercher un article…" oninput="loadStock()">
+{% endblock %}
+
+{% block content %}
+<div class="card">
+    <div class="table-wrap">
+        <table class="table" id="table-stock">
+            <thead>
+                <tr>
+                    <th>Article</th>
+                    <th>Type</th>
+                    <th>DLC (jours)</th>
+                    <th>Stock actuel</th>
+                    <th>Stock minimum</th>
+                    <th>Lots valides</th>
+                    <th>Lots expirés</th>
+                    <th>Statut</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody id="tbody-stock">
+                <tr><td colspan="9" class="loading-cell">Chargement…</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- Modal mouvements -->
+<div id="modal-mvt" class="modal-overlay hidden">
+    <div class="modal-box modal-wide">
+        <div class="modal-header">
+            <h3 id="modal-mvt-title">Mouvements</h3>
+            <button onclick="document.getElementById('modal-mvt').classList.add('hidden')" class="modal-close">&times;</button>
+        </div>
+        <div class="table-wrap">
+            <table class="table">
+                <thead><tr><th>Date</th><th>Type</th><th>Quantité</th><th>Lot ID</th><th>Entrée lot</th><th>Expiration</th><th>Source</th></tr></thead>
+                <tbody id="tbody-mvt"></tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+async function loadStock() {
+    const type = document.getElementById('filter-type').value;
+    const search = document.getElementById('search-input').value;
+    const params = new URLSearchParams();
+    if (type) params.set('type', type);
+    if (search) params.set('search', search);
+    const data = await fetchJSON('/api/stock?' + params);
+    if (!data) return;
+
+    const tbody = document.getElementById('tbody-stock');
+    if (!data.length) {
+        tbody.innerHTML = '<tr><td colspan="9" class="empty-cell">Aucun article trouvé</td></tr>';
+        return;
+    }
+    tbody.innerHTML = data.map(s => {
+        const isLow = s.minimum_stock > 0 && s.stock_actuel <= s.minimum_stock;
+        const isEmpty = s.stock_actuel <= 0;
+        const statusClass = isEmpty ? 'badge-red' : (isLow ? 'badge-orange' : 'badge-green');
+        const statusLabel = isEmpty ? 'Épuisé' : (isLow ? 'Stock faible' : 'Normal');
+        return `<tr class="${isEmpty ? 'row-alert' : ''}">
+            <td><strong>${s.name}</strong></td>
+            <td><span class="badge badge-type-${s.type.toLowerCase()}">${typeLabel(s.type)}</span></td>
+            <td>${s.shelf_life_days}j</td>
+            <td class="${isLow ? 'text-warning' : ''}">${fmtQty(s.stock_actuel)}</td>
+            <td>${fmtQty(s.minimum_stock)}</td>
+            <td>${s.lots_valides}</td>
+            <td>${s.lots_expires > 0 ? '<span class="text-danger">' + s.lots_expires + '</span>' : s.lots_expires}</td>
+            <td><span class="badge ${statusClass}">${statusLabel}</span></td>
+            <td>
+                <button class="btn btn-sm btn-secondary" onclick="showMouvements(${s.id}, '${s.name}')">Historique</button>
+            </td>
+        </tr>`;
+    }).join('');
+}
+
+function typeLabel(t) {
+    return {'RAW':'Matière première','PREMIX':'Prémix','PRODUCT':'Produit fini'}[t] || t;
+}
+
+async function showMouvements(itemId, name) {
+    document.getElementById('modal-mvt-title').textContent = `Mouvements — ${name}`;
+    document.getElementById('modal-mvt').classList.remove('hidden');
+    const data = await fetchJSON(`/api/stock/movements/${itemId}`);
+    if (!data) return;
+    const tbody = document.getElementById('tbody-mvt');
+    if (!data.length) { tbody.innerHTML = '<tr><td colspan="7" class="empty-cell">Aucun mouvement</td></tr>'; return; }
+    const typeColors = { IN: 'badge-green', OUT: 'badge-orange', CONSUMPTION: 'badge-orange', PRODUCTION: 'badge-purple' };
+    tbody.innerHTML = data.map(m => `<tr>
+        <td>${m.date}</td>
+        <td><span class="badge ${typeColors[m.type] || 'badge-blue'}">${m.type}</span></td>
+        <td>${fmtQty(m.quantity)}</td>
+        <td>${m.lot_id || '—'}</td>
+        <td>${m.entry_date || '—'}</td>
+        <td>${m.expiration_date || '—'}</td>
+        <td><small>${m.source || '—'}</small></td>
+    </tr>`).join('');
+}
+
+loadStock();
+</script>
+{% endblock %}

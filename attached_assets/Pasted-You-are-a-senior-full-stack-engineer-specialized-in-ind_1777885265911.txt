@@ -1,0 +1,286 @@
+You are a senior full-stack engineer specialized in industrial ERP systems.
+
+Build a complete web application for:
+
+"Industrial Stock Management & Traceability System with Excel Import, Automatic Expiration, and Dashboard"
+
+⚠️ CRITICAL REQUIREMENTS:
+- Stock must NOT be stored directly
+- Stock must be calculated from movements
+- Use LOT system for traceability
+- Excel import must be intelligent and automatic
+- Expiration must be calculated automatically from item shelf life
+
+--------------------------------------------------
+🏭 CONTEXT
+--------------------------------------------------
+The system is for an animal feed factory with:
+- Weighbridge (balance)
+- Reception (raw materials)
+- Storage
+- Premix
+- Production
+- Administration
+
+This system DOES NOT replace existing systems.
+It reads Excel files and builds a smart layer for tracking and analysis.
+
+--------------------------------------------------
+📦 1) ITEMS MASTER DATA (VERY IMPORTANT)
+--------------------------------------------------
+
+Create table: items
+
+- id
+- name (UNIQUE)
+- type (RAW / PREMIX / PRODUCT)
+- shelf_life_days (INTEGER) ← VERY IMPORTANT
+- minimum_stock
+
+⚠️ IMPORTANT:
+Shelf life is entered ONLY ONCE per item.
+Example:
+- maize → 90 days
+- soja → 60 days
+- product_poulet → 30 days
+
+--------------------------------------------------
+📥 2) EXCEL IMPORT SYSTEM (CRITICAL LOGIC)
+--------------------------------------------------
+
+Use pandas to read Excel files.
+
+The program MUST:
+
+1. Allow uploading Excel file
+2. Automatically read rows
+3. Detect columns even if names vary slightly
+
+Expected columns:
+- date
+- item name
+- quantity
+- operation type (entry / consumption / production)
+
+--------------------------------------------------
+📊 Excel Processing Logic:
+
+FOR EACH ROW:
+
+STEP 1:
+Find item by name in "items" table
+
+IF item does not exist:
+→ Create it automatically (with default shelf_life = 30)
+
+STEP 2:
+If operation = ENTRY:
+- Create NEW LOT
+- entry_date = date from Excel
+- expiration_date = entry_date + shelf_life_days
+- remaining_quantity = quantity
+
+- Add movement:
+  type = IN
+
+STEP 3:
+If operation = CONSUMPTION:
+- Deduct from existing lots using FIFO
+- Add movement:
+  type = OUT
+
+STEP 4:
+If operation = PRODUCTION:
+- Create new product lot
+- Apply recipe
+- Deduct materials from lots
+- Record consumption
+
+--------------------------------------------------
+🧱 3) LOT SYSTEM (MANDATORY)
+--------------------------------------------------
+
+Create table: stock_lots
+
+- id
+- item_id
+- quantity
+- remaining_quantity
+- entry_date
+- expiration_date
+- status (VALID / EXPIRED)
+
+⚠️ Each Excel entry creates a NEW LOT
+
+--------------------------------------------------
+📊 4) STOCK MOVEMENTS
+--------------------------------------------------
+
+Create table: stock_movements
+
+- id
+- item_id
+- lot_id
+- type (IN / OUT / CONSUMPTION / PRODUCTION)
+- quantity
+- date
+- source (excel)
+
+⚠️ Stock = SUM(IN) - SUM(OUT)
+NEVER store stock directly
+
+--------------------------------------------------
+⏳ 5) EXPIRATION SYSTEM (IMPORTANT)
+--------------------------------------------------
+
+Expiration is AUTOMATIC.
+
+Logic:
+
+expiration_date = entry_date + shelf_life_days
+
+Each day:
+
+IF today > expiration_date:
+→ mark lot as EXPIRED
+
+IF remaining days ≤ 7:
+→ mark as EXPIRING SOON
+
+--------------------------------------------------
+📊 6) DASHBOARD
+--------------------------------------------------
+
+Display:
+
+- Total stock per item
+- Daily entries
+- Daily outputs
+- Production
+- Expiring soon items
+- Expired items
+- Low stock alerts
+
+Show:
+- Remaining days before expiration
+- Color system:
+  Red = expired
+  Orange = expiring
+  Green = valid
+
+--------------------------------------------------
+🏭 7) PRODUCTION & RECIPES
+--------------------------------------------------
+
+Tables:
+
+recipes:
+- id
+- product_id
+- item_id
+- percentage
+
+production:
+- id
+- product_id
+- quantity
+- date
+
+consumption_lots:
+- id
+- production_id
+- lot_id
+- quantity_used
+
+Logic:
+- Read recipe
+- Deduct materials from lots (FIFO)
+- Create new product lot
+
+--------------------------------------------------
+🔗 8) TRACEABILITY
+--------------------------------------------------
+
+The system must allow:
+
+- Track product → source materials
+- Show full chain:
+  Product → lots → raw materials → entry date
+
+--------------------------------------------------
+🧾 9) REPORTING
+--------------------------------------------------
+
+Generate:
+- Daily report
+- Weekly report
+- Monthly report
+
+Export:
+- PDF
+- Excel
+
+--------------------------------------------------
+🎨 10) UI
+--------------------------------------------------
+
+Sidebar:
+- Dashboard
+- Import Excel
+- Stock
+- Lots
+- Production
+- Reports
+
+Features:
+- Tables with filters
+- Upload button
+- Alert panels
+
+--------------------------------------------------
+⚙️ 11) TECH STACK
+--------------------------------------------------
+
+Backend:
+- Python Flask
+
+Database:
+- SQLite
+
+Frontend:
+- HTML CSS JS
+
+Excel:
+- pandas
+
+Charts:
+- Chart.js
+
+--------------------------------------------------
+🧠 12) IMPORTANT RULES
+--------------------------------------------------
+
+- Use FIFO for lot consumption
+- Never allow negative stock
+- Validate Excel before processing
+- Handle unknown item names
+- Auto-create lots
+- Shelf life applied automatically
+- Clean and modular code
+
+--------------------------------------------------
+📁 13) OUTPUT
+--------------------------------------------------
+
+Provide:
+
+- Full working project
+- Database schema
+- Sample Excel file
+- Instructions:
+  pip install -r requirements.txt
+  python app.py
+
+--------------------------------------------------
+
+END

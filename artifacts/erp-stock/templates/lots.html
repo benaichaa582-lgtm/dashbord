@@ -1,0 +1,137 @@
+{% extends "base.html" %}
+{% block title %}Lots — ERP Stock{% endblock %}
+{% block page_title %}Gestion des lots{% endblock %}
+{% block topbar_actions %}
+<div class="filter-group">
+    <button class="btn btn-sm btn-secondary filter-btn active" onclick="setFilter('', this)">Tous</button>
+    <button class="btn btn-sm btn-secondary filter-btn" onclick="setFilter('VALID', this)">Valides</button>
+    <button class="btn btn-sm btn-secondary filter-btn" onclick="setFilter('EXPIRED', this)">Expirés</button>
+</div>
+<input type="search" id="search-input" class="search-input" placeholder="Rechercher…" oninput="loadLots()">
+{% endblock %}
+
+{% block content %}
+<div class="card">
+    <div class="table-wrap">
+        <table class="table">
+            <thead>
+                <tr>
+                    <th>LOT #</th>
+                    <th>Article</th>
+                    <th>Type</th>
+                    <th>Quantité</th>
+                    <th>Restant</th>
+                    <th>Date d'entrée</th>
+                    <th>Expiration</th>
+                    <th>Jours restants</th>
+                    <th>Statut</th>
+                    <th>Source</th>
+                    <th>Traçabilité</th>
+                </tr>
+            </thead>
+            <tbody id="tbody-lots">
+                <tr><td colspan="11" class="loading-cell">Chargement…</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- Modal tracabilité -->
+<div id="modal-trace" class="modal-overlay hidden">
+    <div class="modal-box modal-wide">
+        <div class="modal-header">
+            <h3 id="modal-trace-title">Traçabilité du lot</h3>
+            <button onclick="document.getElementById('modal-trace').classList.add('hidden')" class="modal-close">&times;</button>
+        </div>
+        <div id="modal-trace-body"></div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let currentStatus = '';
+
+function setFilter(status, btn) {
+    currentStatus = status;
+    document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    loadLots();
+}
+
+async function loadLots() {
+    const search = document.getElementById('search-input').value;
+    const params = new URLSearchParams();
+    if (currentStatus) params.set('status', currentStatus);
+    if (search) params.set('search', search);
+    const data = await fetchJSON('/api/lots?' + params);
+    if (!data) return;
+
+    const tbody = document.getElementById('tbody-lots');
+    if (!data.length) { tbody.innerHTML = '<tr><td colspan="11" class="empty-cell">Aucun lot trouvé</td></tr>'; return; }
+
+    tbody.innerHTML = data.map(lot => {
+        const days = lot.days_left !== null ? Math.round(lot.days_left) : null;
+        let statusClass, statusLabel, daysHtml;
+        if (lot.status === 'EXPIRED') {
+            statusClass = 'badge-red'; statusLabel = 'Expiré';
+            daysHtml = '<span class="text-danger">Expiré</span>';
+        } else if (days !== null && days <= 7) {
+            statusClass = 'badge-orange'; statusLabel = 'Bientôt';
+            daysHtml = `<span class="text-warning">${days}j</span>`;
+        } else if (lot.status === 'CONSUMED') {
+            statusClass = 'badge-grey'; statusLabel = 'Consommé';
+            daysHtml = days !== null ? days + 'j' : '—';
+        } else {
+            statusClass = 'badge-green'; statusLabel = 'Valide';
+            daysHtml = days !== null ? `<span class="text-success">${days}j</span>` : '—';
+        }
+        const usedPct = lot.quantity > 0 ? Math.round((1 - lot.remaining_quantity/lot.quantity)*100) : 100;
+        return `<tr>
+            <td><strong>#${lot.id}</strong></td>
+            <td>${lot.item_name}</td>
+            <td><span class="badge badge-type-${lot.item_type.toLowerCase()}">${lot.item_type}</span></td>
+            <td>${fmtQty(lot.quantity)}</td>
+            <td>
+                <div class="qty-bar-wrap">
+                    <div class="qty-bar" style="width:${100-usedPct}%; background:${lot.remaining_quantity<=0?'#ef4444':days<=7?'#f97316':'#22c55e'}"></div>
+                </div>
+                ${fmtQty(lot.remaining_quantity)}
+            </td>
+            <td>${lot.entry_date}</td>
+            <td>${lot.expiration_date}</td>
+            <td>${daysHtml}</td>
+            <td><span class="badge ${statusClass}">${statusLabel}</span></td>
+            <td><small>${lot.source || 'excel'}</small></td>
+            <td><button class="btn btn-sm btn-secondary" onclick="showTrace(${lot.id})">🔍 Trace</button></td>
+        </tr>`;
+    }).join('');
+}
+
+async function showTrace(lotId) {
+    document.getElementById('modal-trace').classList.remove('hidden');
+    const data = await fetchJSON(`/api/lots/${lotId}/tracabilite`);
+    if (!data) return;
+    const lot = data.lot;
+    document.getElementById('modal-trace-title').textContent = `Traçabilité — LOT #${lot.id} (${lot.item_name})`;
+    let html = `<div class="trace-info">
+        <div class="trace-row"><span>Article:</span> <strong>${lot.item_name}</strong></div>
+        <div class="trace-row"><span>Quantité initiale:</span> ${fmtQty(lot.quantity)}</div>
+        <div class="trace-row"><span>Restant:</span> ${fmtQty(lot.remaining_quantity)}</div>
+        <div class="trace-row"><span>Entrée:</span> ${lot.entry_date}</div>
+        <div class="trace-row"><span>Expiration:</span> ${lot.expiration_date}</div>
+        <div class="trace-row"><span>Statut:</span> ${lot.status}</div>
+    </div>`;
+    if (data.mouvements.length) {
+        html += '<h4 style="margin:16px 0 8px">Mouvements liés</h4><div class="table-wrap"><table class="table"><thead><tr><th>Date</th><th>Type</th><th>Quantité</th><th>Source</th></tr></thead><tbody>';
+        html += data.mouvements.map(m => `<tr>
+            <td>${m.date}</td><td>${m.type}</td><td>${fmtQty(m.quantity)}</td><td>${m.source||'—'}</td>
+        </tr>`).join('');
+        html += '</tbody></table></div>';
+    }
+    document.getElementById('modal-trace-body').innerHTML = html;
+}
+
+loadLots();
+</script>
+{% endblock %}

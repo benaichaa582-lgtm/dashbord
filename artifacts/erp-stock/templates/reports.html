@@ -1,0 +1,134 @@
+{% extends "base.html" %}
+{% block title %}Rapports — ERP Stock{% endblock %}
+{% block page_title %}Rapports{% endblock %}
+
+{% block content %}
+<div class="report-controls card">
+    <div class="card-body">
+        <div class="report-filters">
+            <div class="filter-group">
+                <button class="btn btn-secondary filter-btn active" onclick="setPeriode('jour', this)">Aujourd'hui</button>
+                <button class="btn btn-secondary filter-btn" onclick="setPeriode('semaine', this)">7 jours</button>
+                <button class="btn btn-secondary filter-btn" onclick="setPeriode('mois', this)">30 jours</button>
+                <button class="btn btn-secondary filter-btn" onclick="setPeriode('custom', this)">Personnalisé</button>
+            </div>
+            <div id="custom-dates" class="custom-dates hidden">
+                <input type="date" id="date-debut" class="form-input" placeholder="Du">
+                <input type="date" id="date-fin" class="form-input" placeholder="Au">
+                <button class="btn btn-primary" onclick="loadReport()">Appliquer</button>
+            </div>
+            <div class="export-btns">
+                <button class="btn btn-secondary" onclick="exportExcel()">⬇ Excel</button>
+                <button class="btn btn-secondary" onclick="exportPdf()">⬇ PDF</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="stats-grid" id="report-stats">
+    <div class="stat-card">
+        <div class="stat-icon green"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg></div>
+        <div class="stat-content"><div class="stat-label">Total entrées</div><div class="stat-value" id="stat-r-entrees">—</div></div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-icon orange"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5M12 19l-7-7 7-7"/></svg></div>
+        <div class="stat-content"><div class="stat-label">Total sorties</div><div class="stat-value" id="stat-r-sorties">—</div></div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-icon purple"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/></svg></div>
+        <div class="stat-content"><div class="stat-label">Productions</div><div class="stat-value" id="stat-r-prods">—</div></div>
+    </div>
+    <div class="stat-card">
+        <div class="stat-icon blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/></svg></div>
+        <div class="stat-content"><div class="stat-label">Mouvements</div><div class="stat-value" id="stat-r-mvts">—</div></div>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header"><h3>Mouvements de la période</h3></div>
+    <div class="table-wrap">
+        <table class="table">
+            <thead><tr><th>Date</th><th>Type</th><th>Article</th><th>Quantité</th></tr></thead>
+            <tbody id="tbody-report-mvt">
+                <tr><td colspan="4" class="loading-cell">Chargement…</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header"><h3>Stock actuel au {{ moment() }}</h3></div>
+    <div class="table-wrap">
+        <table class="table">
+            <thead><tr><th>Article</th><th>Type</th><th>Stock actuel</th><th>Stock minimum</th><th>Statut</th></tr></thead>
+            <tbody id="tbody-report-stock">
+                <tr><td colspan="5" class="loading-cell">Chargement…</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let currentPeriode = 'jour';
+
+function setPeriode(p, btn) {
+    currentPeriode = p;
+    document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    const customDates = document.getElementById('custom-dates');
+    customDates.classList.toggle('hidden', p !== 'custom');
+    if (p !== 'custom') loadReport();
+}
+
+async function loadReport() {
+    const params = new URLSearchParams({ periode: currentPeriode });
+    if (currentPeriode === 'custom') {
+        params.set('debut', document.getElementById('date-debut').value);
+        params.set('fin', document.getElementById('date-fin').value);
+    }
+    const data = await fetchJSON('/api/rapports?' + params);
+    if (!data) return;
+
+    document.getElementById('stat-r-entrees').textContent = fmtQty(data.summary.total_entrees);
+    document.getElementById('stat-r-sorties').textContent = fmtQty(data.summary.total_sorties);
+    document.getElementById('stat-r-prods').textContent = data.productions.length;
+    document.getElementById('stat-r-mvts').textContent = data.mouvements.length;
+
+    const typeColors = { IN: 'badge-green', OUT: 'badge-orange', CONSUMPTION: 'badge-orange', PRODUCTION: 'badge-purple' };
+    const tbodyMvt = document.getElementById('tbody-report-mvt');
+    tbodyMvt.innerHTML = data.mouvements.length
+        ? data.mouvements.map(m => `<tr>
+            <td>${m.date}</td>
+            <td><span class="badge ${typeColors[m.type]||'badge-blue'}">${m.type}</span></td>
+            <td>${m.article}</td>
+            <td>${fmtQty(m.quantity)}</td>
+        </tr>`).join('')
+        : '<tr><td colspan="4" class="empty-cell">Aucun mouvement sur cette période</td></tr>';
+
+    const tbodyStock = document.getElementById('tbody-report-stock');
+    tbodyStock.innerHTML = data.stock.map(s => {
+        const isLow = s.minimum_stock > 0 && s.stock <= s.minimum_stock;
+        const statusClass = s.stock <= 0 ? 'badge-red' : (isLow ? 'badge-orange' : 'badge-green');
+        const statusLabel = s.stock <= 0 ? 'Épuisé' : (isLow ? 'Faible' : 'Normal');
+        return `<tr>
+            <td>${s.name}</td>
+            <td><span class="badge badge-type-${s.type.toLowerCase()}">${s.type}</span></td>
+            <td>${fmtQty(s.stock)}</td>
+            <td>${fmtQty(s.minimum_stock)}</td>
+            <td><span class="badge ${statusClass}">${statusLabel}</span></td>
+        </tr>`;
+    }).join('');
+}
+
+function exportExcel() {
+    window.location.href = '/api/rapports/export/excel?periode=' + currentPeriode;
+}
+function exportPdf() {
+    window.location.href = '/api/rapports/export/pdf?periode=' + currentPeriode;
+}
+
+loadReport();
+</script>
+{% endblock %}

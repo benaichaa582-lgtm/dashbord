@@ -1,0 +1,185 @@
+{% extends "base.html" %}
+{% block title %}Import Excel — ERP Stock{% endblock %}
+{% block page_title %}Import Excel{% endblock %}
+{% block topbar_actions %}
+<a href="/api/import/template" class="btn btn-secondary">⬇ Télécharger le modèle Excel</a>
+{% endblock %}
+
+{% block content %}
+<div class="import-grid">
+    <div class="card">
+        <div class="card-header"><h3>Importer un fichier Excel</h3></div>
+        <div class="card-body">
+            <div class="drop-zone" id="drop-zone">
+                <div class="drop-icon">
+                    <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2">
+                        <rect x="8" y="4" width="38" height="48" rx="3"/><path d="M38 4v14h14"/>
+                        <path d="M46 44v12M40 50l6-6 6 6"/>
+                        <line x1="16" y1="24" x2="34" y2="24"/><line x1="16" y1="32" x2="34" y2="32"/>
+                        <line x1="16" y1="40" x2="28" y2="40"/>
+                    </svg>
+                </div>
+                <p class="drop-text">Glissez votre fichier Excel ici</p>
+                <p class="drop-subtext">ou cliquez pour sélectionner (.xlsx, .xls, .csv)</p>
+                <input type="file" id="file-input" accept=".xlsx,.xls,.csv" class="file-input-hidden">
+                <button class="btn btn-primary" onclick="document.getElementById('file-input').click()">Choisir un fichier</button>
+            </div>
+
+            <div id="file-selected" class="file-selected hidden">
+                <div class="file-info">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="24">
+                        <path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/>
+                        <polyline points="14 2 14 8 20 8"/>
+                    </svg>
+                    <span id="file-name"></span>
+                    <button onclick="clearFile()" class="btn-icon">✕</button>
+                </div>
+                <button class="btn btn-primary btn-lg" id="btn-import" onclick="importFile()">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18">
+                        <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/>
+                        <polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>
+                    </svg>
+                    Importer maintenant
+                </button>
+            </div>
+
+            <div id="import-progress" class="progress-container hidden">
+                <div class="progress-bar-wrap">
+                    <div class="progress-bar" id="progress-bar"></div>
+                </div>
+                <p id="progress-text">Traitement en cours…</p>
+            </div>
+        </div>
+    </div>
+
+    <div class="card">
+        <div class="card-header"><h3>Format attendu</h3></div>
+        <div class="card-body">
+            <p class="help-text">Colonnes reconnues automatiquement :</p>
+            <div class="table-wrap">
+                <table class="table">
+                    <thead><tr><th>Colonne</th><th>Exemples de noms</th><th>Valeurs</th></tr></thead>
+                    <tbody>
+                        <tr><td><strong>Date</strong></td><td>date, jour, day</td><td>2024-01-15</td></tr>
+                        <tr><td><strong>Article</strong></td><td>article, produit, item, nom</td><td>Maïs, Soja…</td></tr>
+                        <tr><td><strong>Quantité</strong></td><td>quantite, qty, poids</td><td>500, 1200.5</td></tr>
+                        <tr><td><strong>Opération</strong></td><td>operation, type, mouvement</td><td>entrée, sortie, production</td></tr>
+                    </tbody>
+                </table>
+            </div>
+            <div class="info-box">
+                <p><strong>Logique FIFO automatique :</strong></p>
+                <ul>
+                    <li>Entrée → Crée un nouveau lot avec date d'expiration automatique</li>
+                    <li>Sortie → Déduit des lots les plus anciens en premier</li>
+                    <li>Production → Crée un lot produit fini</li>
+                    <li>Article inconnu → Créé automatiquement (DLC: 30 jours)</li>
+                </ul>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="card" id="results-card" style="display:none">
+    <div class="card-header">
+        <h3>Résultats d'import</h3>
+        <div id="results-summary"></div>
+    </div>
+    <div class="card-body">
+        <div id="results-details"></div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const dropZone = document.getElementById('drop-zone');
+const fileInput = document.getElementById('file-input');
+let selectedFile = null;
+
+dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('drag-over'); });
+dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drag-over'));
+dropZone.addEventListener('drop', e => {
+    e.preventDefault();
+    dropZone.classList.remove('drag-over');
+    if (e.dataTransfer.files[0]) setFile(e.dataTransfer.files[0]);
+});
+fileInput.addEventListener('change', () => { if (fileInput.files[0]) setFile(fileInput.files[0]); });
+
+function setFile(file) {
+    selectedFile = file;
+    document.getElementById('file-name').textContent = file.name;
+    document.getElementById('file-selected').classList.remove('hidden');
+    document.getElementById('drop-zone').style.display = 'none';
+}
+
+function clearFile() {
+    selectedFile = null;
+    fileInput.value = '';
+    document.getElementById('file-selected').classList.add('hidden');
+    document.getElementById('drop-zone').style.display = '';
+    document.getElementById('results-card').style.display = 'none';
+}
+
+async function importFile() {
+    if (!selectedFile) return;
+    const btn = document.getElementById('btn-import');
+    btn.disabled = true;
+    document.getElementById('import-progress').classList.remove('hidden');
+    animateProgress();
+
+    const formData = new FormData();
+    formData.append('file', selectedFile);
+
+    try {
+        const res = await fetch('/api/import', { method: 'POST', body: formData });
+        const data = await res.json();
+        showResults(data);
+    } catch(e) {
+        showToast('Erreur lors de l\'import: ' + e.message, 'error');
+    } finally {
+        btn.disabled = false;
+        document.getElementById('import-progress').classList.add('hidden');
+    }
+}
+
+function animateProgress() {
+    const bar = document.getElementById('progress-bar');
+    let w = 0;
+    const iv = setInterval(() => {
+        w = Math.min(w + Math.random() * 10, 90);
+        bar.style.width = w + '%';
+        if (w >= 90) clearInterval(iv);
+    }, 200);
+}
+
+function showResults(data) {
+    const card = document.getElementById('results-card');
+    card.style.display = '';
+    const prog = document.getElementById('progress-bar');
+    prog.style.width = '100%';
+
+    const summary = document.getElementById('results-summary');
+    const successRate = data.total > 0 ? Math.round(data.success / data.total * 100) : 0;
+    summary.innerHTML = `<span class="badge badge-green">${data.success} réussies</span>
+        <span class="badge badge-red">${data.errors.length} erreurs</span>
+        <span class="badge badge-blue">${data.total} lignes</span>`;
+
+    let html = '';
+    if (data.details && data.details.length) {
+        html += '<div class="results-list">' + data.details.map(d =>
+            `<div class="result-item success">${d}</div>`
+        ).join('') + '</div>';
+    }
+    if (data.errors.length) {
+        html += '<div class="results-list">' + data.errors.map(e =>
+            `<div class="result-item error">${e}</div>`
+        ).join('') + '</div>';
+    }
+    document.getElementById('results-details').innerHTML = html;
+
+    if (data.success > 0) showToast(`Import réussi: ${data.success} opérations traitées`, 'success');
+    card.scrollIntoView({ behavior: 'smooth' });
+}
+</script>
+{% endblock %}
