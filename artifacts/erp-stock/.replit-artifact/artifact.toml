@@ -1,0 +1,13 @@
+kind = "web"
+previewPath = "/"
+title = "ERP Stock Industriel"
+version = "1.0.0"
+id = "erp-stock-flask"
+
+[[services]]
+localPort = 5000
+name = "ERP Stock"
+paths = ["/"]
+
+[services.development]
+run = "python3 /home/runner/workspace/artifacts/erp-stock/app.py"
