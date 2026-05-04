@@ -55,15 +55,35 @@
     <div class="card">
         <div class="card-header"><h3>Format attendu</h3></div>
         <div class="card-body">
-            <p class="help-text">Colonnes reconnues automatiquement :</p>
+            <p class="help-text">Colonnes reconnues automatiquement (avec ou sans accents, majuscules/minuscules) :</p>
             <div class="table-wrap">
                 <table class="table">
-                    <thead><tr><th>Colonne</th><th>Exemples de noms</th><th>Valeurs</th></tr></thead>
+                    <thead><tr><th>Colonne</th><th>Noms acceptés (exemples)</th><th>Valeurs acceptées</th></tr></thead>
                     <tbody>
-                        <tr><td><strong>Date</strong></td><td>date, jour, day</td><td>2024-01-15</td></tr>
-                        <tr><td><strong>Article</strong></td><td>article, produit, item, nom</td><td>Maïs, Soja…</td></tr>
-                        <tr><td><strong>Quantité</strong></td><td>quantite, qty, poids</td><td>500, 1200.5</td></tr>
-                        <tr><td><strong>Opération</strong></td><td>operation, type, mouvement</td><td>entrée, sortie, production</td></tr>
+                        <tr>
+                            <td><strong>Date</strong></td>
+                            <td>date, jour, day, date_mouvement, date_operation</td>
+                            <td>2024-01-15, 15/01/2024</td>
+                        </tr>
+                        <tr>
+                            <td><strong>Article</strong></td>
+                            <td>article, produit, matiere, designation, libelle, nom, ingredient, reference, code_article, mp</td>
+                            <td>Maïs, Soja, Premix…</td>
+                        </tr>
+                        <tr>
+                            <td><strong>Quantité</strong></td>
+                            <td>quantite, quantité, qty, qte, poids, weight, tonnage, masse</td>
+                            <td>500, 1200.5, 2.75</td>
+                        </tr>
+                        <tr>
+                            <td><strong>Opération</strong></td>
+                            <td>operation, type, mouvement, sens, nature, flux</td>
+                            <td>
+                                <em>Entrée :</em> entrée, réception, achat, livraison, arrivage<br>
+                                <em>Sortie :</em> sortie, consommation, retrait, prélèvement<br>
+                                <em>Production :</em> production, fabrication, prod
+                            </td>
+                        </tr>
                     </tbody>
                 </table>
             </div>
@@ -135,7 +155,11 @@ async function importFile() {
         const res = await fetch('/json/import', { method: 'POST', body: formData });
         const data = await res.json();
         if (!res.ok) {
-            showToast(data.error || 'Erreur serveur lors de l\'import', 'error');
+            if (data.colonnes_manquantes) {
+                showColumnError(data);
+            } else {
+                showToast(data.error || 'Erreur serveur lors de l\'import', 'error');
+            }
             return;
         }
         showResults(data);
@@ -145,6 +169,31 @@ async function importFile() {
         btn.disabled = false;
         document.getElementById('import-progress').classList.add('hidden');
     }
+}
+
+function showColumnError(data) {
+    const card = document.getElementById('results-card');
+    card.style.display = '';
+    const missing = data.colonnes_manquantes || [];
+    const detected = data.colonnes_detectees || [];
+    document.getElementById('results-summary').innerHTML =
+        `<span class="badge badge-red">${missing.length} colonne(s) manquante(s)</span>`;
+
+    const missHtml = missing.map(m => `<li><strong>${m}</strong></li>`).join('');
+    const detHtml = detected.length
+        ? detected.map(c => `<code style="background:#f0f0f0;padding:2px 6px;border-radius:3px;margin:2px;display:inline-block">${c}</code>`).join(' ')
+        : '<em>aucune colonne détectée</em>';
+
+    document.getElementById('results-details').innerHTML = `
+        <div class="info-box" style="border-left:4px solid #e53e3e;background:#fff5f5">
+            <p><strong>Colonnes introuvables dans votre fichier :</strong></p>
+            <ul>${missHtml}</ul>
+            <p style="margin-top:12px"><strong>Colonnes détectées dans votre fichier :</strong></p>
+            <p style="margin-top:6px">${detHtml}</p>
+            <p style="margin-top:12px">Renommez vos colonnes selon les exemples ci-contre,
+            ou <a href="/json/import/template" style="color:#2b6cb0;font-weight:600">téléchargez le modèle Excel</a>.</p>
+        </div>`;
+    card.scrollIntoView({ behavior: 'smooth' });
 }
 
 function animateProgress() {

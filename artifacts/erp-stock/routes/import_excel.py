@@ -1,46 +1,110 @@
 import os
+import re
+import unicodedata
 import pandas as pd
 from flask import Blueprint, render_template, request, jsonify, current_app
 from database import get_db, deduct_from_lots_fifo
 from datetime import date, timedelta
-import traceback
 
 import_bp = Blueprint('import', __name__)
 
 COLUMN_ALIASES = {
-    'date': ['date', 'jour', 'day', 'data', 'fecha', 'datum'],
-    'article': ['article', 'item', 'produit', 'product', 'matiere', 'matière',
-                'nom', 'name', 'designation', 'désignation', 'libelle', 'libellé'],
-    'quantite': ['quantite', 'quantité', 'qty', 'quantity', 'qte', 'qté',
-                 'poids', 'weight', 'montant', 'amount'],
-    'operation': ['operation', 'opération', 'type', 'mouvement', 'action',
-                  'sens', 'nature', 'op'],
+    'date': [
+        'date', 'jour', 'day', 'data', 'fecha', 'datum', 'dt',
+        'date_mvt', 'date_mouvement', 'datemouvement', 'dateoperation',
+        'date_operation', 'dateentree', 'date_entree', 'datesortie',
+    ],
+    'article': [
+        'article', 'articles', 'item', 'items', 'produit', 'produits',
+        'product', 'products', 'matiere', 'matieres', 'matiere_premiere',
+        'nom', 'name', 'designation', 'libelle', 'libelle_article',
+        'description', 'intitule', 'reference', 'ref', 'code_article',
+        'codearticle', 'ingredient', 'ingredients', 'composant',
+        'matiere_premiere', 'mp', 'raw_material',
+    ],
+    'quantite': [
+        'quantite', 'quantity', 'qty', 'qte', 'qt',
+        'poids', 'weight', 'masse', 'masse_kg', 'poids_kg',
+        'montant', 'amount', 'volume', 'nb', 'nombre',
+        'quantite_kg', 'qte_kg', 'quantite_t', 'tonnage',
+        'qte_livree', 'qte_entree', 'qte_sortie', 'qte_produite',
+        'quantiteentree', 'quantitesortie',
+    ],
+    'operation': [
+        'operation', 'type', 'mouvement', 'type_mouvement', 'typemouvement',
+        'action', 'sens', 'nature', 'op', 'type_op', 'typeop',
+        'type_operation', 'typeoperation', 'categorie', 'flux',
+        'type_flux', 'direction', 'mode',
+    ],
 }
 
 OP_ALIASES = {
-    'IN': ['entree', 'entrée', 'entry', 'reception', 'réception', 'in', 'achat',
-           'approvisionnement', 'livraison', 'arrivee', 'arrivée', 'input'],
-    'OUT': ['sortie', 'output', 'out', 'consommation', 'consumption', 'utilisation',
-            'depart', 'départ', 'retrait', 'prelevement', 'prélèvement'],
-    'PRODUCTION': ['production', 'fabrication', 'prod', 'manufacture', 'confection'],
+    'IN': [
+        'entree', 'entry', 'reception', 'in', 'achat',
+        'approvisionnement', 'livraison', 'arrivee', 'arrivage',
+        'input', 'purchase', 'buy', 'receive', 'recu', 'receptionne',
+        'entre', 'entrant', 'stockage', 'stock entrant', '+',
+    ],
+    'OUT': [
+        'sortie', 'output', 'out', 'consommation', 'consumption',
+        'utilisation', 'depart', 'retrait', 'prelevement', 'usage',
+        'use', 'used', 'utilise', 'sorti', 'sortant', 'stock sortant',
+        'destockage', 'expedition', 'livraison sortante', '-',
+    ],
+    'PRODUCTION': [
+        'production', 'fabrication', 'prod', 'manufacture',
+        'confection', 'fabrique', 'produit', 'produced', 'fab',
+        'transformation', 'process', 'processing',
+    ],
 }
 
 
+def strip_accents(text):
+    """Supprime les accents d'une chaîne."""
+    return ''.join(
+        c for c in unicodedata.normalize('NFD', str(text))
+        if unicodedata.category(c) != 'Mn'
+    )
+
+
+def normalize_col(text):
+    """Normalise : minuscules, sans accents, sans espaces/tirets superflus."""
+    t = strip_accents(str(text)).lower().strip()
+    t = re.sub(r'[\s_\-\.]+', '_', t)   # remplace séparateurs par _
+    t = re.sub(r'[^a-z0-9_]', '', t)    # garde seulement alphanum + _
+    t = t.strip('_')
+    return t
+
+
 def detect_column(df, aliases):
-    cols_lower = {c.lower().strip(): c for c in df.columns}
+    """Détecte une colonne par correspondance exacte puis partielle."""
+    # Construire map: nom_normalisé → nom_original
+    norm_map = {normalize_col(c): c for c in df.columns}
+
+    # 1. Correspondance exacte sur alias normalisés
     for alias in aliases:
-        if alias in cols_lower:
-            return cols_lower[alias]
+        key = normalize_col(alias)
+        if key in norm_map:
+            return norm_map[key]
+
+    # 2. Correspondance partielle : l'alias est contenu dans le nom de colonne
+    for alias in aliases:
+        key = normalize_col(alias)
+        for norm_name, orig_name in norm_map.items():
+            if key in norm_name or norm_name in key:
+                return orig_name
+
     return None
 
 
 def normalize_operation(val):
     if not val:
         return None
-    v = str(val).lower().strip()
+    v = normalize_col(str(val))
     for op, aliases in OP_ALIASES.items():
         for a in aliases:
-            if a in v:
+            na = normalize_col(a)
+            if na == v or na in v or v in na:
                 return op
     return None
 
@@ -103,8 +167,11 @@ def api_import():
 
     if missing:
         return jsonify({
-            'error': f'Colonnes introuvables: {", ".join(missing)}',
-            'colonnes_detectees': list(df.columns)
+            'error': f'Colonnes introuvables: {", ".join(missing)}. '
+                     f'Colonnes détectées dans votre fichier : {list(df.columns)}. '
+                     f'Renommez vos colonnes ou téléchargez le modèle.',
+            'colonnes_detectees': list(df.columns),
+            'colonnes_manquantes': missing,
         }), 400
 
     results = {'success': 0, 'errors': [], 'details': []}
