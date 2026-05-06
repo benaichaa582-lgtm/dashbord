@@ -1,0 +1,186 @@
+{% extends "base.html" %}
+{% block title %}Suivi expiration — ERP Stock{% endblock %}
+{% block page_title %}Suivi des dates d'expiration{% endblock %}
+{% block topbar_actions %}
+<div class="filter-group">
+    <button class="btn btn-sm btn-secondary exp-filter-btn active" onclick="setStatusFilter('', this)">Tous</button>
+    <button class="btn btn-sm btn-danger exp-filter-btn" onclick="setStatusFilter('expired', this)">Expirés</button>
+    <button class="btn btn-sm exp-filter-btn" style="background:#f97316;color:white;border:none;border-radius:6px;padding:6px 12px;cursor:pointer;" onclick="setStatusFilter('expiring', this)">Bientôt (&lt;30j)</button>
+    <button class="btn btn-sm btn-success exp-filter-btn" onclick="setStatusFilter('valid', this)">Valides (&gt;30j)</button>
+    <button class="btn btn-sm btn-secondary exp-filter-btn" onclick="setStatusFilter('consumed', this)">Consommés</button>
+</div>
+<select id="product-filter" class="form-input" style="min-width:200px" onchange="loadExpiration()">
+    <option value="">Tous les articles</option>
+</select>
+{% endblock %}
+
+{% block content %}
+
+<!-- Résumé alertes -->
+<div class="stats-grid" id="exp-stats" style="grid-template-columns:repeat(4,1fr)"></div>
+
+<!-- Tableau lots -->
+<div class="card" style="margin-top:16px">
+    <div class="card-header">
+        <h3>Lots triés par date d'expiration (FEFO)</h3>
+        <small class="text-muted">Priorité aux lots qui expirent le plus tôt</small>
+    </div>
+    <div class="table-wrap">
+        <table class="table">
+            <thead>
+                <tr>
+                    <th>Statut</th>
+                    <th>LOT #</th>
+                    <th>Article</th>
+                    <th>Type</th>
+                    <th>Qtité restante</th>
+                    <th>Date expiration</th>
+                    <th>Jours restants</th>
+                    <th>Date entrée</th>
+                    <th>Source</th>
+                </tr>
+            </thead>
+            <tbody id="tbody-expiration">
+                <tr><td colspan="9" class="loading-cell">Chargement…</td></tr>
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+let currentStatusFilter = '';
+
+function setStatusFilter(status, btn) {
+    currentStatusFilter = status;
+    document.querySelectorAll('.exp-filter-btn').forEach(b => {
+        b.classList.remove('active');
+        b.style.opacity = '0.6';
+    });
+    btn.classList.add('active');
+    btn.style.opacity = '1';
+    loadExpiration();
+}
+
+async function loadExpiration() {
+    const product = document.getElementById('product-filter').value;
+    const params = new URLSearchParams();
+    if (currentStatusFilter) params.set('status', currentStatusFilter);
+    if (product) params.set('product', product);
+
+    const data = await fetchJSON('/json/lots/expiration?' + params);
+    if (!data) return;
+
+    // Remplir filtre articles
+    const sel = document.getElementById('product-filter');
+    const currentVal = sel.value;
+    sel.innerHTML = '<option value="">Tous les articles</option>' +
+        data.items.map(i => `<option value="${i.id}" ${i.id == currentVal ? 'selected' : ''}>${i.name}</option>`).join('');
+
+    // Stats
+    const s = data.stats;
+    document.getElementById('exp-stats').innerHTML = `
+        <div class="stat-card" style="cursor:pointer" onclick="setStatusFilter('expired', document.querySelectorAll('.exp-filter-btn')[1])">
+            <div class="stat-icon" style="background:#fee2e2;color:#ef4444">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>
+            </div>
+            <div class="stat-content">
+                <div class="stat-label">Lots expirés</div>
+                <div class="stat-value" style="color:#ef4444">${s.expired_count}</div>
+            </div>
+        </div>
+        <div class="stat-card" style="cursor:pointer" onclick="setStatusFilter('expiring', document.querySelectorAll('.exp-filter-btn')[2])">
+            <div class="stat-icon" style="background:#fff7ed;color:#f97316">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+            </div>
+            <div class="stat-content">
+                <div class="stat-label">Critique (&lt;7j)</div>
+                <div class="stat-value" style="color:#f97316">${s.critical_count}</div>
+            </div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-icon" style="background:#fff7ed;color:#eab308">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+            </div>
+            <div class="stat-content">
+                <div class="stat-label">Attention (7–30j)</div>
+                <div class="stat-value" style="color:#eab308">${s.warning_count}</div>
+            </div>
+        </div>
+        <div class="stat-card">
+            <div class="stat-icon" style="background:#f0fdf4;color:#22c55e">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 11-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+            </div>
+            <div class="stat-content">
+                <div class="stat-label">Valides (&gt;30j)</div>
+                <div class="stat-value" style="color:#22c55e">${s.ok_count}</div>
+            </div>
+        </div>
+    `;
+
+    // Tableau
+    const tbody = document.getElementById('tbody-expiration');
+    if (!data.lots.length) {
+        tbody.innerHTML = '<tr><td colspan="9" class="empty-cell">Aucun lot trouvé</td></tr>';
+        return;
+    }
+
+    tbody.innerHTML = data.lots.map(lot => {
+        const days = lot.days_left;
+        let color, label, rowClass = '';
+
+        if (lot.status === 'CONSUMED') {
+            color = '#6b7280'; label = 'Consommé'; rowClass = '';
+        } else if (lot.status === 'EXPIRED' || days < 0) {
+            color = '#ef4444'; label = 'EXPIRÉ'; rowClass = 'row-expired';
+        } else if (days < 7) {
+            color = '#ef4444'; label = 'CRITIQUE'; rowClass = 'row-critical';
+        } else if (days <= 30) {
+            color = '#f97316'; label = 'ATTENTION'; rowClass = 'row-warning';
+        } else {
+            color = '#22c55e'; label = 'VALIDE'; rowClass = '';
+        }
+
+        const daysText = lot.status === 'CONSUMED' ? '—' :
+            lot.status === 'EXPIRED' || days < 0 ? `Expiré (${Math.abs(days)}j)` :
+            `${days}j`;
+
+        const pctUsed = lot.quantity > 0 ? Math.round((1 - lot.remaining_quantity / lot.quantity) * 100) : 100;
+
+        return `<tr class="${rowClass}">
+            <td>
+                <span style="display:inline-flex;align-items:center;gap:6px;background:${color}22;color:${color};padding:4px 10px;border-radius:20px;font-size:12px;font-weight:600;border:1px solid ${color}44">
+                    <span style="width:8px;height:8px;border-radius:50%;background:${color};flex-shrink:0"></span>
+                    ${label}
+                </span>
+            </td>
+            <td><strong>#${lot.id}</strong></td>
+            <td>${lot.item_name}</td>
+            <td><span class="badge badge-type-${lot.item_type.toLowerCase()}">${lot.item_type}</span></td>
+            <td>
+                <div class="qty-bar-wrap">
+                    <div class="qty-bar" style="width:${100 - pctUsed}%;background:${color}"></div>
+                </div>
+                ${fmtQty(lot.remaining_quantity)}
+            </td>
+            <td style="font-weight:600;color:${color}">${lot.expiration_date}</td>
+            <td style="font-weight:700;color:${color}">${daysText}</td>
+            <td>${lot.entry_date}</td>
+            <td><small>${lot.source || '—'}</small></td>
+        </tr>`;
+    }).join('');
+}
+
+// Init
+document.querySelectorAll('.exp-filter-btn').forEach(b => b.style.opacity = '0.6');
+document.querySelectorAll('.exp-filter-btn')[0].style.opacity = '1';
+loadExpiration();
+</script>
+<style>
+.row-expired { background: #fef2f2 !important; }
+.row-critical { background: #fff5f5 !important; }
+.row-warning { background: #fff7ed !important; }
+.text-muted { color: #6b7280; font-size: 13px; }
+</style>
+{% endblock %}

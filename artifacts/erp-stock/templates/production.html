@@ -12,10 +12,10 @@
     <div class="table-wrap">
         <table class="table">
             <thead>
-                <tr><th>Date</th><th>Produit</th><th>Quantité produite</th><th>Notes</th></tr>
+                <tr><th>Date</th><th>Produit</th><th>Quantité produite</th><th>Notes</th><th>Détails</th></tr>
             </thead>
             <tbody id="tbody-productions">
-                <tr><td colspan="4" class="loading-cell">Chargement…</td></tr>
+                <tr><td colspan="5" class="loading-cell">Chargement…</td></tr>
             </tbody>
         </table>
     </div>
@@ -23,36 +23,57 @@
 
 <!-- Modal nouvelle production -->
 <div id="modal-prod" class="modal-overlay hidden">
-    <div class="modal-box">
+    <div class="modal-box modal-wide">
         <div class="modal-header">
             <h3>Nouvelle production</h3>
             <button onclick="document.getElementById('modal-prod').classList.add('hidden')" class="modal-close">&times;</button>
         </div>
         <form onsubmit="createProduction(event)">
-            <div class="form-group">
-                <label>Produit *</label>
-                <select id="prod-product" class="form-input" required>
-                    <option value="">Sélectionner un produit…</option>
-                </select>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
+                <div class="form-group">
+                    <label>Produit *</label>
+                    <select id="prod-product" class="form-input" required onchange="checkStock()">
+                        <option value="">Sélectionner un produit…</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Quantité (kg) *</label>
+                    <input type="number" id="prod-qty" class="form-input" required min="0.1" step="0.1" placeholder="Ex: 500" oninput="checkStock()">
+                </div>
             </div>
-            <div class="form-group">
-                <label>Quantité (kg) *</label>
-                <input type="number" id="prod-qty" class="form-input" required min="0.1" step="0.1" placeholder="Ex: 500">
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px">
+                <div class="form-group">
+                    <label>Date</label>
+                    <input type="date" id="prod-date" class="form-input">
+                </div>
+                <div class="form-group">
+                    <label>Notes</label>
+                    <input type="text" id="prod-notes" class="form-input" placeholder="Optionnel…">
+                </div>
             </div>
-            <div class="form-group">
-                <label>Date</label>
-                <input type="date" id="prod-date" class="form-input">
+
+            <!-- Vérification stock -->
+            <div id="stock-check" style="display:none;margin-bottom:16px">
+                <div style="font-weight:600;margin-bottom:8px;color:#374151">Vérification des ingrédients (FEFO)</div>
+                <div id="stock-check-content"></div>
             </div>
-            <div class="form-group">
-                <label>Notes</label>
-                <textarea id="prod-notes" class="form-input" rows="2" placeholder="Optionnel…"></textarea>
-            </div>
-            <div id="recipe-preview" class="info-box" style="display:none"></div>
+
             <div class="form-actions">
                 <button type="button" class="btn btn-secondary" onclick="document.getElementById('modal-prod').classList.add('hidden')">Annuler</button>
-                <button type="submit" class="btn btn-primary">Lancer la production</button>
+                <button type="submit" class="btn btn-primary" id="btn-lancer">Lancer la production</button>
             </div>
         </form>
+    </div>
+</div>
+
+<!-- Modal détails consommation -->
+<div id="modal-conso" class="modal-overlay hidden">
+    <div class="modal-box modal-wide">
+        <div class="modal-header">
+            <h3 id="modal-conso-title">Détails consommation</h3>
+            <button onclick="document.getElementById('modal-conso').classList.add('hidden')" class="modal-close">&times;</button>
+        </div>
+        <div id="modal-conso-body"></div>
     </div>
 </div>
 
@@ -85,18 +106,40 @@
 <script>
 let allItems = [];
 let ingredients = [];
+let checkStockTimeout = null;
 
 async function loadProductions() {
     const data = await fetchJSON('/json/production');
     if (!data) return;
     const tbody = document.getElementById('tbody-productions');
-    if (!data.length) { tbody.innerHTML = '<tr><td colspan="4" class="empty-cell">Aucune production enregistrée</td></tr>'; return; }
+    if (!data.length) { tbody.innerHTML = '<tr><td colspan="5" class="empty-cell">Aucune production enregistrée</td></tr>'; return; }
     tbody.innerHTML = data.map(p => `<tr>
         <td>${p.date}</td>
         <td><strong>${p.produit}</strong></td>
         <td>${fmtQty(p.quantity)} kg</td>
         <td><small>${p.notes || '—'}</small></td>
+        <td><button class="btn btn-sm btn-secondary" onclick="showConsoDetails(${p.id}, '${p.produit}')">🔍 Consommation</button></td>
     </tr>`).join('');
+}
+
+async function showConsoDetails(prodId, prodName) {
+    document.getElementById('modal-conso').classList.remove('hidden');
+    document.getElementById('modal-conso-title').textContent = `Consommation — ${prodName}`;
+    const data = await fetchJSON(`/json/production/${prodId}/details`);
+    const body = document.getElementById('modal-conso-body');
+    if (!data || !data.length) {
+        body.innerHTML = '<p class="empty-cell">Aucun détail de consommation enregistré</p>';
+        return;
+    }
+    body.innerHTML = `<div class="table-wrap"><table class="table">
+        <thead><tr><th>Ingrédient</th><th>LOT #</th><th>Quantité consommée</th><th>Expiration du lot</th></tr></thead>
+        <tbody>${data.map(c => `<tr>
+            <td>${c.ingredient}</td>
+            <td>#${c.lot_id}</td>
+            <td>${fmtQty(c.quantity_used)} kg</td>
+            <td>${c.expiration_date}</td>
+        </tr>`).join('')}</tbody>
+    </table></div>`;
 }
 
 async function showProdModal() {
@@ -106,19 +149,43 @@ async function showProdModal() {
         allItems.filter(i => i.type === 'PRODUCT' || i.type === 'PREMIX')
                 .map(i => `<option value="${i.id}">${i.name}</option>`).join('');
     document.getElementById('prod-date').value = new Date().toISOString().slice(0,10);
+    document.getElementById('stock-check').style.display = 'none';
     document.getElementById('modal-prod').classList.remove('hidden');
-    sel.onchange = previewRecipe;
 }
 
-async function previewRecipe() {
-    const prodId = document.getElementById('prod-product').value;
-    if (!prodId) return;
-    const recipes = await fetchJSON('/json/recipes');
-    const mine = recipes.filter(r => r.product_id == prodId);
-    const box = document.getElementById('recipe-preview');
-    if (!mine.length) { box.style.display = 'none'; return; }
-    box.style.display = '';
-    box.innerHTML = '<strong>Recette:</strong> ' + mine.map(r => `${r.ingredient} (${r.percentage}%)`).join(', ');
+async function checkStock() {
+    clearTimeout(checkStockTimeout);
+    checkStockTimeout = setTimeout(async () => {
+        const prodId = document.getElementById('prod-product').value;
+        const qty = parseFloat(document.getElementById('prod-qty').value);
+        const checkDiv = document.getElementById('stock-check');
+        if (!prodId || !qty || qty <= 0) { checkDiv.style.display = 'none'; return; }
+
+        const res = await fetch('/json/production/check-stock', {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({ product_id: prodId, quantity: qty })
+        });
+        const data = await res.json();
+        if (data.error) return;
+
+        checkDiv.style.display = '';
+        const btn = document.getElementById('btn-lancer');
+        btn.disabled = !data.can_produce;
+        btn.style.opacity = data.can_produce ? '1' : '0.5';
+
+        checkDiv.querySelector('#stock-check-content').innerHTML = `
+            <div class="table-wrap"><table class="table" style="font-size:13px">
+                <thead><tr><th>Ingrédient</th><th>Besoin</th><th>Disponible</th><th>Statut</th></tr></thead>
+                <tbody>${data.ingredients.map(ing => `<tr style="background:${ing.ok?'#f0fdf4':'#fef2f2'}">
+                    <td>${ing.ingredient}</td>
+                    <td>${fmtQty(ing.needed)} kg</td>
+                    <td>${fmtQty(ing.available)} kg (${ing.lots_count} lot(s))</td>
+                    <td>${ing.ok ? '<span style="color:#22c55e;font-weight:600">✓ OK</span>' : '<span style="color:#ef4444;font-weight:600">✗ Insuffisant</span>'}</td>
+                </tr>`).join('')}</tbody>
+            </table></div>
+            ${!data.can_produce ? '<div style="color:#ef4444;font-weight:600;margin-top:8px">⛔ Stock insuffisant — la production ne peut pas être lancée</div>' : ''}`;
+    }, 400);
 }
 
 async function createProduction(e) {
@@ -133,7 +200,7 @@ async function createProduction(e) {
     const data = await res.json();
     if (data.error) { showToast(data.error, 'error'); return; }
     document.getElementById('modal-prod').classList.add('hidden');
-    showToast('Production créée avec succès', 'success');
+    showToast(`Production créée — LOT #${data.lot_id} exp. ${data.lot_expiration}`, 'success');
     if (data.warnings && data.warnings.length) {
         data.warnings.forEach(w => showToast(w, 'warning'));
     }
@@ -168,12 +235,12 @@ function renderIngredients() {
                 <option value="">Ingrédient…</option>
                 ${rawItems.map(i => `<option value="${i.id}" ${i.id==ing.item_id?'selected':''}>${i.name}</option>`).join('')}
             </select>
-            <input type="number" class="form-input pct-input" value="${ing.percentage}" min="0" max="100" step="0.1"
+            <input type="number" class="form-input pct-input" value="${ing.percentage}" min="0" max="100" step="0.01"
                    onchange="ingredients[${idx}].percentage=parseFloat(this.value)" placeholder="%">
             <button type="button" class="btn btn-sm btn-danger" onclick="ingredients.splice(${idx},1);renderIngredients()">✕</button>
         </div>`).join('');
     const total = ingredients.reduce((s,i) => s + (parseFloat(i.percentage)||0), 0);
-    list.innerHTML += `<div class="pct-total ${Math.abs(total-100)<0.01?'text-success':'text-danger'}">Total: ${total.toFixed(1)}%</div>`;
+    list.innerHTML += `<div class="pct-total ${Math.abs(total-100)<0.01?'text-success':'text-danger'}">Total: ${total.toFixed(2)}%</div>`;
 }
 
 function addIngredient() { ingredients.push({ item_id: '', percentage: 0 }); renderIngredients(); }

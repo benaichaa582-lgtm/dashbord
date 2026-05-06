@@ -3,7 +3,7 @@ import re
 import unicodedata
 import pandas as pd
 from flask import Blueprint, render_template, request, jsonify, current_app
-from database import get_db, deduct_from_lots_fifo
+from database import get_db, deduct_from_lots_fifo, update_lot_statuses
 from datetime import date, timedelta
 
 import_bp = Blueprint('import', __name__)
@@ -455,6 +455,7 @@ def _import_wide(df, wide_cols):
             results['errors'].append(f'Ligne {idx+2} ({row.get(col_article,"?")}): {str(e)}')
 
     conn.close()
+    update_lot_statuses()
     results['total'] = len(df)
     results['colonnes_detectees'] = {k: v for k, v in wide_cols.items()}
     return jsonify(results)
@@ -554,6 +555,7 @@ def _import_long(df):
             results['errors'].append(f'Ligne {idx+2}: {str(e)}')
 
     conn.close()
+    update_lot_statuses()
     results['total'] = len(df)
     return jsonify(results)
 

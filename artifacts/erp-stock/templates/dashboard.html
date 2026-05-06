@@ -92,20 +92,44 @@ async function loadDashboard() {
     const alertsEl = document.getElementById('alerts-section');
     let alertsHtml = '';
     if (data.expired.cnt > 0) {
-        alertsHtml += `<div class="alert-banner expired">
-            <strong>⛔ ${data.expired.cnt} lot(s) expiré(s)</strong> — ${fmtQty(data.expired.qty)} unités perdues
+        alertsHtml += `<div class="alert-banner expired" style="cursor:pointer" onclick="window.location='/expiration?status=expired'">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+                <span><strong>⛔ ${data.expired.cnt} lot(s) expiré(s)</strong> — ${fmtQty(data.expired.qty)} unités perdues. Action immédiate requise.</span>
+                <span style="font-size:12px;opacity:0.8">Voir détails →</span>
+            </div>
         </div>`;
     }
     if (data.expiring_soon.length > 0) {
-        alertsHtml += `<div class="alert-banner expiring">
-            <strong>⚠️ ${data.expiring_soon.length} lot(s) expirent dans 7 jours</strong> — 
-            ${data.expiring_soon.slice(0,3).map(e => `${e.name} (${Math.round(e.days_left)}j)`).join(', ')}
-        </div>`;
+        const critical = data.expiring_soon.filter(e => Math.round(e.days_left) < 7);
+        if (critical.length > 0) {
+            alertsHtml += `<div class="alert-banner expired" style="cursor:pointer;background:#fff5f5;border-left-color:#f97316" onclick="window.location='/expiration'">
+                <div style="display:flex;justify-content:space-between;align-items:center">
+                    <span><strong>🔴 ${critical.length} lot(s) expirent dans moins de 7 jours</strong> — ${critical.slice(0,3).map(e => `${e.name} (${Math.round(e.days_left)}j)`).join(', ')}</span>
+                    <span style="font-size:12px;opacity:0.8">Voir expiration →</span>
+                </div>
+            </div>`;
+        }
+        const warning = data.expiring_soon.filter(e => Math.round(e.days_left) >= 7);
+        if (warning.length > 0) {
+            alertsHtml += `<div class="alert-banner expiring" style="cursor:pointer" onclick="window.location='/expiration'">
+                <div style="display:flex;justify-content:space-between;align-items:center">
+                    <span><strong>⚠️ ${warning.length} lot(s) expirent bientôt</strong> — ${warning.slice(0,3).map(e => `${e.name} (${Math.round(e.days_left)}j)`).join(', ')}</span>
+                    <span style="font-size:12px;opacity:0.8">Voir expiration →</span>
+                </div>
+            </div>`;
+        }
     }
     if (data.low_stock.length > 0) {
-        alertsHtml += `<div class="alert-banner low-stock">
-            <strong>📉 ${data.low_stock.length} article(s) sous le stock minimum</strong> — 
-            ${data.low_stock.slice(0,3).map(s => s.name).join(', ')}
+        alertsHtml += `<div class="alert-banner low-stock" style="cursor:pointer" onclick="window.location='/stock'">
+            <div style="display:flex;justify-content:space-between;align-items:center">
+                <span><strong>📉 ${data.low_stock.length} article(s) sous le stock minimum</strong> — ${data.low_stock.slice(0,5).map(s => s.name).join(', ')}</span>
+                <span style="font-size:12px;opacity:0.8">Voir stock →</span>
+            </div>
+        </div>`;
+    }
+    if (!alertsHtml) {
+        alertsHtml = `<div class="alert-banner" style="background:#f0fdf4;border-left:4px solid #22c55e;color:#166534">
+            <strong>✅ Tout est en ordre</strong> — Aucune alerte de stock ou d'expiration
         </div>`;
     }
     alertsEl.innerHTML = alertsHtml;

@@ -72,11 +72,21 @@ def init_db():
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             production_id INTEGER NOT NULL,
             lot_id INTEGER NOT NULL,
+            item_id INTEGER NOT NULL,
             quantity_used REAL NOT NULL,
             FOREIGN KEY (production_id) REFERENCES productions(id),
-            FOREIGN KEY (lot_id) REFERENCES stock_lots(id)
+            FOREIGN KEY (lot_id) REFERENCES stock_lots(id),
+            FOREIGN KEY (item_id) REFERENCES items(id)
         );
     """)
+
+    # Migration : ajouter item_id à consumption_lots si manquant
+    try:
+        cur.execute("ALTER TABLE consumption_lots ADD COLUMN item_id INTEGER")
+        conn.commit()
+    except Exception:
+        pass
+
     conn.commit()
     conn.close()
 
@@ -87,13 +97,18 @@ def update_lot_statuses():
     conn.execute("""
         UPDATE stock_lots
         SET status = 'EXPIRED'
-        WHERE expiration_date < ? AND remaining_quantity > 0 AND status != 'EXPIRED'
+        WHERE expiration_date < ? AND remaining_quantity > 0 AND status NOT IN ('EXPIRED', 'CONSUMED')
     """, (today,))
     conn.execute("""
         UPDATE stock_lots
         SET status = 'VALID'
         WHERE expiration_date >= ? AND remaining_quantity > 0 AND status = 'EXPIRED'
     """, (today,))
+    conn.execute("""
+        UPDATE stock_lots
+        SET status = 'CONSUMED'
+        WHERE remaining_quantity <= 0 AND status NOT IN ('CONSUMED')
+    """)
     conn.commit()
     conn.close()
 
@@ -116,24 +131,28 @@ def get_stock_by_item():
 
 
 def deduct_from_lots_fifo(item_id, quantity, date_str, source='manual', notes=None):
+    """
+    Déduit une quantité d'un article en utilisant la méthode FEFO
+    (First Expired First Out — lot expirant le plus tôt en premier).
+    Retourne un dict: { leftover, used_lots }
+    """
     conn = get_db()
+    # FEFO: trier par date d'expiration ASC, puis par ID (FIFO à égalité)
     lots = conn.execute("""
         SELECT * FROM stock_lots
-        WHERE item_id = ? AND remaining_quantity > 0 AND status != 'EXPIRED'
-        ORDER BY entry_date ASC, id ASC
+        WHERE item_id = ? AND remaining_quantity > 0 AND status NOT IN ('EXPIRED', 'CONSUMED')
+        ORDER BY expiration_date ASC, id ASC
     """, (item_id,)).fetchall()
 
     remaining = quantity
-    movements = []
+    used_lots = []
 
     for lot in lots:
         if remaining <= 0:
             break
         deduct = min(lot['remaining_quantity'], remaining)
         new_remaining = lot['remaining_quantity'] - deduct
-        status = lot['status']
-        if new_remaining == 0:
-            status = 'CONSUMED'
+        status = 'CONSUMED' if new_remaining == 0 else lot['status']
         conn.execute("""
             UPDATE stock_lots SET remaining_quantity = ?, status = ? WHERE id = ?
         """, (new_remaining, status, lot['id']))
@@ -141,9 +160,14 @@ def deduct_from_lots_fifo(item_id, quantity, date_str, source='manual', notes=No
             INSERT INTO stock_movements (item_id, lot_id, type, quantity, date, source, notes)
             VALUES (?, ?, 'OUT', ?, ?, ?, ?)
         """, (item_id, lot['id'], deduct, date_str, source, notes))
-        movements.append(cur.lastrowid)
+        used_lots.append({
+            'lot_id': lot['id'],
+            'movement_id': cur.lastrowid,
+            'quantity_used': deduct,
+            'expiration_date': lot['expiration_date'],
+        })
         remaining -= deduct
 
     conn.commit()
     conn.close()
-    return remaining  # leftover not deducted (stock shortage)
+    return {'leftover': remaining, 'used_lots': used_lots}
