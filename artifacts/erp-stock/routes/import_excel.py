@@ -223,6 +223,75 @@ def insert_movement(conn, item_id, op_type, qty, row_date, shelf_life_days, sour
     return lot_id, exp_date
 
 
+def _all_known_aliases():
+    """Retourne l'ensemble de tous les alias normalisés connus."""
+    aliases = set()
+    for lst in list(COLUMN_ALIASES.values()) + list(WIDE_ALIASES.values()):
+        for a in lst:
+            aliases.add(normalize_col(a))
+    return aliases
+
+
+def find_header_row(df_raw, max_scan=20):
+    """
+    Trouve la ligne d'en-tête en cherchant la ligne qui contient
+    le plus de correspondances avec les alias de colonnes connus.
+    """
+    known = _all_known_aliases()
+    best_row, best_score = 0, -1
+
+    for i, row in df_raw.head(max_scan).iterrows():
+        score = 0
+        non_null = 0
+        for val in row:
+            if pd.isnull(val):
+                continue
+            s = str(val).strip()
+            if not s or s in ('nan', 'None'):
+                continue
+            non_null += 1
+            n = normalize_col(s)
+            # Correspondance directe = 4 points
+            if n in known:
+                score += 4
+            else:
+                # Correspondance partielle = 1 point
+                for alias in known:
+                    if alias and (alias in n or n in alias) and len(alias) > 2:
+                        score += 1
+                        break
+        # Bonus : ligne très large (> 5 valeurs non nulles)
+        if non_null >= 5:
+            score += 2
+        if score > best_score:
+            best_score = score
+            best_row = i
+
+    return best_row
+
+
+def load_excel_smart(filepath, ext):
+    """
+    Charge un fichier Excel/CSV en détectant intelligemment
+    la ligne d'en-tête (gère les titres fusionnés en haut).
+    Retourne (DataFrame, header_row_index).
+    """
+    if ext == '.csv':
+        df = pd.read_csv(filepath)
+        df.columns = [str(c).strip() for c in df.columns]
+        df = df.dropna(how='all', axis=1).dropna(how='all', axis=0).reset_index(drop=True)
+        return df, 0
+
+    df_raw = pd.read_excel(filepath, header=None)
+    header_row = find_header_row(df_raw)
+    df = pd.read_excel(filepath, header=header_row)
+    df.columns = [str(c).strip() for c in df.columns]
+    # Supprimer colonnes Unnamed et lignes entièrement vides
+    df = df.loc[:, ~df.columns.str.startswith('Unnamed:')]
+    df = df.dropna(how='all', axis=1).dropna(how='all', axis=0).reset_index(drop=True)
+    return df, header_row
+
+
 @import_bp.route('/import')
 def import_page():
     return render_template('import.html', today=date.today().isoformat())
@@ -245,27 +314,9 @@ def api_import():
     f.save(filepath)
 
     try:
-        if ext == '.csv':
-            df = pd.read_csv(filepath)
-        else:
-            # header=None d'abord pour chercher la vraie ligne d'en-tête
-            df_raw = pd.read_excel(filepath, header=None)
-            # Trouver la première ligne contenant suffisamment de texte non-NaN
-            header_row = 0
-            for i, row in df_raw.iterrows():
-                non_null = row.dropna().astype(str).str.strip()
-                non_null = non_null[non_null != '']
-                if len(non_null) >= 3:
-                    header_row = i
-                    break
-            df = pd.read_excel(filepath, header=header_row)
+        df, header_row_idx = load_excel_smart(filepath, ext)
     except Exception as e:
         return jsonify({'error': f'Erreur lecture fichier: {str(e)}'}), 400
-
-    df.columns = [str(c).strip() for c in df.columns]
-    # Supprimer colonnes et lignes entièrement vides
-    df = df.dropna(how='all', axis=1).dropna(how='all', axis=0)
-    df = df.reset_index(drop=True)
 
     # ── Détection du format ──────────────────────────────────────────────────
     wide_cols = detect_wide_format(df)
@@ -273,6 +324,41 @@ def api_import():
         return _import_wide(df, wide_cols)
     else:
         return _import_long(df)
+
+
+@import_bp.route('/json/import/preview', methods=['POST'])
+def api_import_preview():
+    """Prévisualise le fichier sans importer : colonnes détectées + premières lignes."""
+    if 'file' not in request.files:
+        return jsonify({'error': 'Aucun fichier fourni'}), 400
+    f = request.files['file']
+    ext = os.path.splitext(f.filename)[1].lower()
+    if ext not in ('.xlsx', '.xls', '.csv'):
+        return jsonify({'error': 'Format non supporté'}), 400
+    filepath = os.path.join(current_app.config['UPLOAD_FOLDER'], 'preview_' + f.filename)
+    f.save(filepath)
+    try:
+        df, header_row_idx = load_excel_smart(filepath, ext)
+    except Exception as e:
+        return jsonify({'error': str(e)}), 400
+
+    wide_cols = detect_wide_format(df)
+    fmt = 'etat_stocks' if wide_cols else 'mouvements'
+    cols_found = dict(wide_cols) if wide_cols else {}
+
+    # Premières lignes de données (max 5)
+    sample = []
+    for _, row in df.head(5).iterrows():
+        sample.append({str(k): (None if pd.isnull(v) else str(v)) for k, v in row.items()})
+
+    return jsonify({
+        'format_detecte': fmt,
+        'ligne_entete': header_row_idx,
+        'colonnes': list(df.columns),
+        'colonnes_mappees': cols_found,
+        'nb_lignes': len(df),
+        'apercu': sample,
+    })
 
 def _import_wide(df, wide_cols):
     """

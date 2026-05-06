@@ -34,21 +34,30 @@
                     <span id="file-name"></span>
                     <button onclick="clearFile()" class="btn-icon">✕</button>
                 </div>
+
                 <div class="form-group" style="margin:12px 0">
                     <label for="report-date" style="font-weight:600;font-size:.85rem;display:block;margin-bottom:4px">
-                        Date du rapport <span style="color:#718096;font-weight:400">(pour l'état de stocks — optionnel)</span>
+                        Date du rapport <span style="color:#718096;font-weight:400">(état de stocks — optionnel)</span>
                     </label>
                     <input type="date" id="report-date" class="form-control"
                            style="max-width:200px;padding:6px 10px;border:1px solid #e2e8f0;border-radius:6px"
                            value="{{ today }}">
                 </div>
-                <button class="btn btn-primary btn-lg" id="btn-import" onclick="importFile()">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18">
-                        <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/>
-                        <polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>
-                    </svg>
-                    Importer maintenant
-                </button>
+
+                <div style="display:flex;gap:10px;flex-wrap:wrap">
+                    <button class="btn btn-secondary" id="btn-preview" onclick="previewFile()">
+                        🔍 Vérifier le fichier
+                    </button>
+                    <button class="btn btn-primary btn-lg" id="btn-import" onclick="importFile()" disabled>
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18">
+                            <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/>
+                            <polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>
+                        </svg>
+                        Importer maintenant
+                    </button>
+                </div>
+
+                <div id="preview-box" class="hidden" style="margin-top:14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:14px"></div>
             </div>
 
             <div id="import-progress" class="progress-container hidden">
@@ -149,6 +158,83 @@ function setFile(file) {
     document.getElementById('file-name').textContent = file.name;
     document.getElementById('file-selected').classList.remove('hidden');
     document.getElementById('drop-zone').style.display = 'none';
+    document.getElementById('preview-box').classList.add('hidden');
+    document.getElementById('btn-import').disabled = false;
+}
+
+async function previewFile() {
+    if (!selectedFile) return;
+    const btn = document.getElementById('btn-preview');
+    const box = document.getElementById('preview-box');
+    btn.disabled = true;
+    btn.textContent = '⏳ Analyse…';
+    box.classList.add('hidden');
+
+    const formData = new FormData();
+    formData.append('file', selectedFile);
+
+    try {
+        const res = await fetch('/json/import/preview', { method: 'POST', body: formData });
+        const data = await res.json();
+
+        if (!res.ok) {
+            box.innerHTML = `<p style="color:#e53e3e"><strong>Erreur :</strong> ${data.error}</p>`;
+            box.classList.remove('hidden');
+            return;
+        }
+
+        const fmtLabel = data.format_detecte === 'etat_stocks'
+            ? '<span style="color:#2d6a4f;font-weight:700">✅ Format État de stocks (EDDIK)</span>'
+            : '<span style="color:#2b4c8c;font-weight:700">📋 Format Mouvements</span>';
+
+        // Tableau des colonnes mappées
+        const mapsHtml = Object.entries(data.colonnes_mappees || {}).map(([champ, col]) =>
+            `<tr><td style="color:#718096;font-size:.8rem">${champ}</td><td><strong>${col}</strong></td></tr>`
+        ).join('');
+
+        // Aperçu des premières lignes
+        const colsShort = data.colonnes.slice(0, 6);
+        const theadHtml = colsShort.map(c => `<th style="font-size:.75rem;white-space:nowrap">${c}</th>`).join('');
+        const tbodyHtml = (data.apercu || []).map(row =>
+            '<tr>' + colsShort.map(c => `<td style="font-size:.75rem">${row[c] ?? ''}</td>`).join('') + '</tr>'
+        ).join('');
+
+        box.innerHTML = `
+            <p style="margin-bottom:10px">${fmtLabel}
+               &nbsp;— <strong>${data.nb_lignes}</strong> lignes de données
+               &nbsp;— En-tête détectée à la ligne <strong>${data.ligne_entete + 1}</strong></p>
+            <details open style="margin-bottom:10px">
+                <summary style="cursor:pointer;font-size:.85rem;font-weight:600;color:#4a5568">Colonnes reconnues</summary>
+                <table style="margin-top:8px;width:100%;border-collapse:collapse">
+                    <thead><tr>
+                        <th style="text-align:left;font-size:.75rem;color:#718096;padding:2px 8px">Champ ERP</th>
+                        <th style="text-align:left;font-size:.75rem;color:#718096;padding:2px 8px">Colonne dans votre fichier</th>
+                    </tr></thead>
+                    <tbody>${mapsHtml || '<tr><td colspan="2" style="color:#e53e3e">Aucune colonne reconnue</td></tr>'}</tbody>
+                </table>
+            </details>
+            <details style="margin-bottom:10px">
+                <summary style="cursor:pointer;font-size:.85rem;font-weight:600;color:#4a5568">Aperçu des premières lignes</summary>
+                <div style="overflow-x:auto;margin-top:8px">
+                    <table style="border-collapse:collapse;width:100%">
+                        <thead><tr>${theadHtml}</tr></thead>
+                        <tbody>${tbodyHtml}</tbody>
+                    </table>
+                </div>
+            </details>
+            <p style="font-size:.8rem;color:#2d6a4f">
+                Si les données ci-dessus correspondent à votre fichier, cliquez <strong>Importer maintenant</strong>.
+            </p>`;
+        box.classList.remove('hidden');
+        document.getElementById('btn-import').disabled = false;
+
+    } catch(e) {
+        box.innerHTML = `<p style="color:#e53e3e">Erreur d'analyse : ${e.message}</p>`;
+        box.classList.remove('hidden');
+    } finally {
+        btn.disabled = false;
+        btn.textContent = '🔍 Vérifier le fichier';
+    }
 }
 
 function clearFile() {
