@@ -1,0 +1,56 @@
+Je veux corriger et améliorer mon application ERP de gestion de stock avec Flask.
+
+Problèmes actuels :
+1. L'import Excel lit le fichier mais n'ajoute PAS les données dans :
+   - Les lots (stock_lots)
+   - Les produits
+   - Les mouvements d'entrée (IN)
+   - Les mouvements de sortie (OUT/consommation)
+
+Corrections nécessaires :
+1. Réparer la fonction d'import Excel pour qu'elle ajoute correctement :
+   - Les lots avec date d'entrée et date d'expiration calculée automatiquement
+   - Les mouvements d'entrée (type='IN') liés à chaque lot
+   - Les mouvements de sortie (type='OUT') quand il y a consommation
+
+Nouvelles fonctionnalités à ajouter :
+
+2. Affichage des produits par date d'expiration :
+   - Créer une page ou un widget qui liste TOUS les lots triés par date d'expiration (du plus proche au plus loin)
+   - Afficher un code couleur :
+     - Rouge : expiré ou expiration dans < 7 jours
+     - Orange : expiration entre 7 et 30 jours
+     - Vert : expiration > 30 jours
+   - Afficher pour chaque lot : produit, quantité restante, date d'expiration, jours restants
+   - Ajouter un filtre par produit et par statut (valide/expiré/consommé)
+
+3. Consommation automatique lors de la production selon catégorie :
+   - Quand on crée une production pour un produit fini (type='PRODUCT')
+   - Le système doit automatiquement :
+     a) Lire la recette du produit (table recipes) pour connaître quelles matières premières et quels prémix sont nécessaires
+     b) Calculer la quantité de chaque ingrédient nécessaire selon le pourcentage dans la recette
+     c) DÉDUIRE ces quantités du stock en utilisant la méthode FIFO standard
+     d) PRIORISER les lots qui expirent le plus tôt (EARLIEST EXPIRATION DATE FIRST) - pas seulement FIFO par date d'entrée
+     e) Créer un nouveau lot pour le produit fini avec sa propre date d'expiration
+     f) Enregistrer la production dans la table productions
+     g) Enregistrer la consommation de chaque ingrédient dans consumption_lots
+
+4. Améliorer la fonction deduct_from_lots_fifo existante pour qu'elle :
+   - Trie les lots par date d'expiration (expiration_date ASC) au lieu de seulement entry_date
+   - Priorise les lots qui expirent le plus tôt
+   - Retourne un rapport détaillant quels lots ont été utilisés et quelles quantités
+
+5. Ajouter des alertes visibles sur le dashboard :
+   - Lots expirés
+   - Lots qui expirent dans les 7 jours
+   - Stock insuffisant pour la production
+
+6. S'assurer que le fichier database.py a bien la fonction update_lot_statuses qui s'exécute :
+   - Au démarrage de l'application
+   - Après chaque import Excel
+   - Après chaque production
+
+Langue de l'interface : français
+Base de données : SQLite (fichier stock.db)
+
+Merci de corriger ces problèmes et d'ajouter ces fonctionnalités.
