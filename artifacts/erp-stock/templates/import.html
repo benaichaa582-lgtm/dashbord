@@ -35,13 +35,33 @@
                     <button onclick="clearFile()" class="btn-icon">✕</button>
                 </div>
 
-                <div class="form-group" style="margin:12px 0">
-                    <label for="report-date" style="font-weight:600;font-size:.85rem;display:block;margin-bottom:4px">
-                        Date du rapport <span style="color:#718096;font-weight:400">(état de stocks — optionnel)</span>
-                    </label>
-                    <input type="date" id="report-date" class="form-control"
-                           style="max-width:200px;padding:6px 10px;border:1px solid #e2e8f0;border-radius:6px"
-                           value="{{ today }}">
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0">
+                    <div class="form-group">
+                        <label for="report-date" style="font-weight:600;font-size:.85rem;display:block;margin-bottom:4px">
+                            Date du rapport <span style="color:#718096;font-weight:400">(état de stocks)</span>
+                        </label>
+                        <input type="date" id="report-date" class="form-control"
+                               style="padding:6px 10px;border:1px solid #e2e8f0;border-radius:6px;width:100%"
+                               value="{{ today }}">
+                    </div>
+                    <div class="form-group">
+                        <label style="font-weight:600;font-size:.85rem;display:block;margin-bottom:4px">
+                            Si des données existent déjà pour cette date
+                        </label>
+                        <div style="display:flex;border:1px solid #e2e8f0;border-radius:6px;overflow:hidden">
+                            <label id="lbl-ignore" style="flex:1;text-align:center;padding:7px 10px;cursor:pointer;background:#e0f2fe;color:#0369a1;font-size:.82rem;font-weight:600">
+                                <input type="radio" name="import_mode" value="ignore" checked style="display:none" onclick="updateModeUI()">
+                                ⏭ Ignorer (défaut)
+                            </label>
+                            <label id="lbl-replace" style="flex:1;text-align:center;padding:7px 10px;cursor:pointer;background:#fff;color:#6b7280;font-size:.82rem;font-weight:600;border-left:1px solid #e2e8f0">
+                                <input type="radio" name="import_mode" value="replace" style="display:none" onclick="updateModeUI()">
+                                🔄 Remplacer
+                            </label>
+                        </div>
+                        <p style="font-size:.74rem;color:#718096;margin-top:4px" id="mode-hint">
+                            Les entrées identiques ne seront pas dupliquées.
+                        </p>
+                    </div>
                 </div>
 
                 <div style="display:flex;gap:10px;flex-wrap:wrap">
@@ -245,6 +265,22 @@ function clearFile() {
     document.getElementById('results-card').style.display = 'none';
 }
 
+function updateModeUI() {
+    const mode = document.querySelector('input[name="import_mode"]:checked').value;
+    const lblIgnore = document.getElementById('lbl-ignore');
+    const lblReplace = document.getElementById('lbl-replace');
+    const hint = document.getElementById('mode-hint');
+    if (mode === 'ignore') {
+        lblIgnore.style.background = '#e0f2fe'; lblIgnore.style.color = '#0369a1';
+        lblReplace.style.background = '#fff'; lblReplace.style.color = '#6b7280';
+        hint.textContent = 'Les entrées identiques ne seront pas dupliquées.';
+    } else {
+        lblReplace.style.background = '#fef3c7'; lblReplace.style.color = '#92400e';
+        lblIgnore.style.background = '#fff'; lblIgnore.style.color = '#6b7280';
+        hint.textContent = '⚠️ Les données existantes pour cette date seront supprimées et remplacées.';
+    }
+}
+
 async function importFile() {
     if (!selectedFile) return;
     const btn = document.getElementById('btn-import');
@@ -256,6 +292,8 @@ async function importFile() {
     formData.append('file', selectedFile);
     const reportDate = document.getElementById('report-date').value;
     if (reportDate) formData.append('report_date', reportDate);
+    const mode = document.querySelector('input[name="import_mode"]:checked').value;
+    formData.append('import_mode', mode);
 
     try {
         const res = await fetch('/json/import', { method: 'POST', body: formData });
@@ -318,19 +356,25 @@ function showResults(data) {
     const prog = document.getElementById('progress-bar');
     prog.style.width = '100%';
 
-    const errors  = data.errors  || [];
-    const details = data.details || [];
-    const total   = data.total   || 0;
-    const success = data.success || 0;
-    const fmt     = data.format === 'etat_stocks'
+    const errors   = data.errors   || [];
+    const details  = data.details  || [];
+    const skipped  = data.skipped  || 0;
+    const skippedD = data.skipped_details || [];
+    const total    = data.total    || 0;
+    const success  = data.success  || 0;
+    const modeLabel = data.mode === 'replace'
+        ? '<span class="badge" style="background:#f59e0b;color:#fff">🔄 Mode Remplacement</span>'
+        : '<span class="badge" style="background:#0369a1;color:#fff">⏭ Mode Ignorer doublons</span>';
+    const fmt = data.format === 'etat_stocks'
         ? `<span class="badge" style="background:#2d6a4f;color:#fff">État de stocks</span>`
         : `<span class="badge" style="background:#2b4c8c;color:#fff">Mouvements</span>`;
     const dateInfo = data.date_rapport
         ? `<span class="badge badge-blue">Date: ${data.date_rapport}</span>` : '';
 
     document.getElementById('results-summary').innerHTML =
-        `${fmt} ${dateInfo}
-         <span class="badge badge-green">${success} articles traités</span>
+        `${fmt} ${dateInfo} ${modeLabel}
+         <span class="badge badge-green">${success} importés</span>
+         ${skipped > 0 ? `<span class="badge" style="background:#e0f2fe;color:#0369a1">${skipped} ignorés</span>` : ''}
          <span class="badge badge-red">${errors.length} erreurs</span>
          <span class="badge badge-blue">${total} lignes lues</span>`;
 
@@ -340,6 +384,12 @@ function showResults(data) {
             `<div class="result-item success">${d}</div>`
         ).join('') + '</div>';
     }
+    if (skippedD.length) {
+        html += `<details style="margin:8px 0"><summary style="cursor:pointer;color:#0369a1;font-weight:600;padding:8px">⏭ ${skipped} entrée(s) ignorée(s) — déjà présentes dans la base</summary>
+            <div class="results-list" style="margin-top:8px">` +
+            skippedD.map(d => `<div class="result-item" style="background:#f0f9ff;border-left:3px solid #0369a1">${d}</div>`).join('') +
+            '</div></details>';
+    }
     if (errors.length) {
         html += '<div class="results-list">' + errors.map(e =>
             `<div class="result-item error">${e}</div>`
@@ -347,7 +397,11 @@ function showResults(data) {
     }
     document.getElementById('results-details').innerHTML = html || '<p style="color:#718096">Aucun résultat.</p>';
 
-    if (success > 0) showToast(`Import réussi — ${success} article(s) traité(s)`, 'success');
+    if (success > 0) {
+        showToast(`Import réussi — ${success} nouvel(aux) article(s)${skipped > 0 ? `, ${skipped} ignoré(s)` : ''}`, 'success');
+    } else if (skipped > 0) {
+        showToast(`Toutes les données étaient déjà présentes (${skipped} ignorées). Utilisez "Remplacer" pour les écraser.`, 'warning');
+    }
     card.scrollIntoView({ behavior: 'smooth' });
 }
 </script>

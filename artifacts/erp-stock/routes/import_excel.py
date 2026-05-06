@@ -207,8 +207,43 @@ def safe_qty(val):
         return 0.0
 
 
-def insert_movement(conn, item_id, op_type, qty, row_date, shelf_life_days, source='excel'):
-    """Insère un lot + mouvement. Retourne (lot_id, exp_date)."""
+def lot_exists(conn, item_id, entry_date, source, quantity):
+    """Retourne True si un lot identique existe déjà (anti-doublon)."""
+    row = conn.execute("""
+        SELECT id FROM stock_lots
+        WHERE item_id=? AND entry_date=? AND source=? AND ABS(quantity - ?)< 0.001
+        LIMIT 1
+    """, (item_id, entry_date, source, quantity)).fetchone()
+    return row is not None
+
+
+def delete_lots_for_item_date(conn, item_id, entry_date, sources):
+    """Supprime les lots existants pour un item/date (mode remplacement)."""
+    placeholders = ','.join('?' * len(sources))
+    lot_ids = conn.execute(f"""
+        SELECT id FROM stock_lots
+        WHERE item_id=? AND entry_date=? AND source IN ({placeholders})
+    """, [item_id, entry_date] + sources).fetchall()
+    for lot in lot_ids:
+        conn.execute("DELETE FROM stock_movements WHERE lot_id=?", (lot['id'],))
+        conn.execute("DELETE FROM stock_lots WHERE id=?", (lot['id'],))
+
+
+def insert_movement(conn, item_id, op_type, qty, row_date, shelf_life_days, source='excel',
+                    replace=False, check_duplicate=True):
+    """
+    Insère un lot + mouvement.
+    - Si check_duplicate=True et le lot existe déjà → retourne (None, None) sans insérer.
+    - Si replace=True → supprime les lots existants avant d'insérer.
+    Retourne (lot_id, exp_date) ou (None, None) si doublon ignoré.
+    """
+    if replace:
+        delete_lots_for_item_date(conn, item_id, row_date, [source])
+
+    if check_duplicate and not replace:
+        if lot_exists(conn, item_id, row_date, source, qty):
+            return None, None  # doublon ignoré
+
     exp_date = (date.fromisoformat(row_date) + timedelta(days=shelf_life_days)).isoformat()
     cur = conn.execute("""
         INSERT INTO stock_lots (item_id, quantity, remaining_quantity,
@@ -364,9 +399,12 @@ def _import_wide(df, wide_cols):
     """
     Traite un fichier 'état de stocks' (une ligne par article, colonnes multiples).
     La date du rapport vient du paramètre POST 'report_date'.
+    Le mode vient de 'import_mode': 'ignore' (défaut) ou 'replace'.
     """
     report_date_raw = request.form.get('report_date', '').strip()
     report_date = parse_date_fr(report_date_raw) if report_date_raw else date.today().isoformat()
+    import_mode = request.form.get('import_mode', 'ignore')
+    replace = (import_mode == 'replace')
 
     col_article       = wide_cols.get('article')
     col_gamme         = wide_cols.get('gamme')
@@ -376,8 +414,8 @@ def _import_wide(df, wide_cols):
     col_autres        = wide_cols.get('autres_sorties')
     col_stock_initial = wide_cols.get('stock_initial')
 
-    results = {'success': 0, 'errors': [], 'details': [],
-               'format': 'etat_stocks', 'date_rapport': report_date}
+    results = {'success': 0, 'skipped': 0, 'errors': [], 'details': [], 'skipped_details': [],
+               'format': 'etat_stocks', 'date_rapport': report_date, 'mode': import_mode}
     conn = get_db()
 
     for idx, row in df.iterrows():
@@ -390,6 +428,7 @@ def _import_wide(df, wide_cols):
             item  = get_or_create_item(conn, article_name, gamme=gamme)
 
             ops_done = []
+            was_skipped = False
 
             # ── Stock initial → lot d'ouverture ───────────────────────────
             if col_stock_initial:
@@ -397,8 +436,12 @@ def _import_wide(df, wide_cols):
                 if qty_init > 0:
                     lot_id, exp = insert_movement(
                         conn, item['id'], 'IN', qty_init, report_date,
-                        item['shelf_life_days'], source='excel_init')
-                    ops_done.append(f'Stock initial {qty_init}→LOT#{lot_id}')
+                        item['shelf_life_days'], source='excel_init', replace=replace)
+                    if lot_id is None:
+                        was_skipped = True
+                        ops_done.append(f'Stock initial {qty_init} → déjà importé (ignoré)')
+                    else:
+                        ops_done.append(f'Stock initial {qty_init}→LOT#{lot_id}')
 
             # ── Entrée ────────────────────────────────────────────────────
             if col_entree:
@@ -406,8 +449,12 @@ def _import_wide(df, wide_cols):
                 if qty_in > 0:
                     lot_id, exp = insert_movement(
                         conn, item['id'], 'IN', qty_in, report_date,
-                        item['shelf_life_days'], source='excel')
-                    ops_done.append(f'Entrée {qty_in}→LOT#{lot_id} exp.{exp}')
+                        item['shelf_life_days'], source='excel', replace=replace)
+                    if lot_id is None:
+                        was_skipped = True
+                        ops_done.append(f'Entrée {qty_in} → déjà importée (ignorée)')
+                    else:
+                        ops_done.append(f'Entrée {qty_in}→LOT#{lot_id} exp.{exp}')
 
             # ── Production propre ─────────────────────────────────────────
             if col_production:
@@ -415,31 +462,43 @@ def _import_wide(df, wide_cols):
                 if qty_prod > 0:
                     lot_id, exp = insert_movement(
                         conn, item['id'], 'PRODUCTION', qty_prod, report_date,
-                        item['shelf_life_days'], source='excel')
-                    conn.execute("""
-                        INSERT INTO productions (product_id, quantity, date, notes)
-                        VALUES (?, ?, ?, 'Import Excel')
-                    """, (item['id'], qty_prod, report_date))
-                    ops_done.append(f'Production {qty_prod}→LOT#{lot_id}')
+                        item['shelf_life_days'], source='excel_prod', replace=replace)
+                    if lot_id is None:
+                        was_skipped = True
+                        ops_done.append(f'Production {qty_prod} → déjà importée (ignorée)')
+                    else:
+                        # Vérifier si cette production est déjà enregistrée
+                        prod_exists = conn.execute("""
+                            SELECT id FROM productions
+                            WHERE product_id=? AND date=? AND quantity=? AND notes='Import Excel'
+                        """, (item['id'], report_date, qty_prod)).fetchone()
+                        if not prod_exists:
+                            conn.execute("""
+                                INSERT INTO productions (product_id, quantity, date, notes)
+                                VALUES (?, ?, ?, 'Import Excel')
+                            """, (item['id'], qty_prod, report_date))
+                        ops_done.append(f'Production {qty_prod}→LOT#{lot_id}')
 
             # Valider les lots créés AVANT les déductions FIFO
             conn.commit()
 
-            # ── Conso premix ──────────────────────────────────────────────
-            if col_conso:
+            # ── Conso premix — seulement si pas en mode ignoré ────────────
+            if col_conso and not was_skipped:
                 qty_conso = safe_qty(row.get(col_conso, 0))
                 if qty_conso > 0:
-                    leftover = deduct_from_lots_fifo(item['id'], qty_conso, report_date, 'excel')
+                    result = deduct_from_lots_fifo(item['id'], qty_conso, report_date, 'excel')
+                    leftover = result['leftover'] if isinstance(result, dict) else result
                     if leftover > 0:
                         results['errors'].append(
                             f'⚠️ {article_name}: conso premix partielle ({leftover:.1f} non déduit — stock réel insuffisant)')
                     ops_done.append(f'Conso premix -{qty_conso}')
 
             # ── Autres sorties ────────────────────────────────────────────
-            if col_autres:
+            if col_autres and not was_skipped:
                 qty_autres = safe_qty(row.get(col_autres, 0))
                 if qty_autres > 0:
-                    leftover = deduct_from_lots_fifo(item['id'], qty_autres, report_date, 'excel')
+                    result = deduct_from_lots_fifo(item['id'], qty_autres, report_date, 'excel')
+                    leftover = result['leftover'] if isinstance(result, dict) else result
                     if leftover > 0:
                         results['errors'].append(
                             f'⚠️ {article_name}: autres sorties partielles ({leftover:.1f} non déduit)')
@@ -448,8 +507,12 @@ def _import_wide(df, wide_cols):
             conn.commit()
 
             if ops_done:
-                results['details'].append(f'✅ {article_name} — ' + ' | '.join(ops_done))
-                results['success'] += 1
+                if was_skipped and not replace:
+                    results['skipped'] += 1
+                    results['skipped_details'].append(f'⏭ {article_name} — données déjà présentes (ignorées)')
+                else:
+                    results['details'].append(f'✅ {article_name} — ' + ' | '.join(ops_done))
+                    results['success'] += 1
 
         except Exception as e:
             results['errors'].append(f'Ligne {idx+2} ({row.get(col_article,"?")}): {str(e)}')
@@ -484,7 +547,11 @@ def _import_long(df):
             'colonnes_manquantes': missing,
         }), 400
 
-    results = {'success': 0, 'errors': [], 'details': [], 'format': 'mouvements'}
+    import_mode = request.form.get('import_mode', 'ignore')
+    replace = (import_mode == 'replace')
+
+    results = {'success': 0, 'skipped': 0, 'errors': [], 'details': [], 'skipped_details': [],
+               'format': 'mouvements', 'mode': import_mode}
     conn = get_db()
 
     for idx, row in df.iterrows():
@@ -523,33 +590,51 @@ def _import_long(df):
 
             if op == 'IN':
                 lot_id, exp_date = insert_movement(
-                    conn, item['id'], 'IN', qty, row_date, item['shelf_life_days'])
+                    conn, item['id'], 'IN', qty, row_date, item['shelf_life_days'],
+                    replace=replace)
                 conn.commit()
-                results['details'].append(
-                    f'✅ Ligne {idx+2}: ENTRÉE {qty} "{article_name}" — LOT#{lot_id} exp.{exp_date}')
-                results['success'] += 1
+                if lot_id is None:
+                    results['skipped'] += 1
+                    results['skipped_details'].append(
+                        f'⏭ Ligne {idx+2}: "{article_name}" {qty} déjà importé (ignoré)')
+                else:
+                    results['details'].append(
+                        f'✅ Ligne {idx+2}: ENTRÉE {qty} "{article_name}" — LOT#{lot_id} exp.{exp_date}')
+                    results['success'] += 1
 
             elif op == 'OUT':
-                leftover = deduct_from_lots_fifo(item['id'], qty, row_date, 'excel')
+                result = deduct_from_lots_fifo(item['id'], qty, row_date, 'excel')
+                leftover = result['leftover'] if isinstance(result, dict) else result
                 if leftover > 0:
                     results['errors'].append(
                         f'⚠️ Ligne {idx+2}: stock insuffisant "{article_name}" — {leftover} non déduit')
                 else:
                     results['details'].append(
-                        f'✅ Ligne {idx+2}: SORTIE {qty} "{article_name}" (FIFO)')
+                        f'✅ Ligne {idx+2}: SORTIE {qty} "{article_name}" (FEFO)')
                 results['success'] += 1
 
             elif op == 'PRODUCTION':
                 lot_id, exp_date = insert_movement(
-                    conn, item['id'], 'PRODUCTION', qty, row_date, item['shelf_life_days'])
-                conn.execute("""
-                    INSERT INTO productions (product_id, quantity, date, notes)
-                    VALUES (?, ?, ?, 'Import Excel')
-                """, (item['id'], qty, row_date))
-                conn.commit()
-                results['details'].append(
-                    f'✅ Ligne {idx+2}: PRODUCTION {qty} "{article_name}" — LOT#{lot_id}')
-                results['success'] += 1
+                    conn, item['id'], 'PRODUCTION', qty, row_date, item['shelf_life_days'],
+                    source='excel_prod', replace=replace)
+                if lot_id is None:
+                    results['skipped'] += 1
+                    results['skipped_details'].append(
+                        f'⏭ Ligne {idx+2}: production "{article_name}" {qty} déjà importée (ignorée)')
+                else:
+                    prod_exists = conn.execute("""
+                        SELECT id FROM productions
+                        WHERE product_id=? AND date=? AND quantity=? AND notes='Import Excel'
+                    """, (item['id'], row_date, qty)).fetchone()
+                    if not prod_exists:
+                        conn.execute("""
+                            INSERT INTO productions (product_id, quantity, date, notes)
+                            VALUES (?, ?, ?, 'Import Excel')
+                        """, (item['id'], qty, row_date))
+                    conn.commit()
+                    results['details'].append(
+                        f'✅ Ligne {idx+2}: PRODUCTION {qty} "{article_name}" — LOT#{lot_id}')
+                    results['success'] += 1
 
         except Exception as e:
             results['errors'].append(f'Ligne {idx+2}: {str(e)}')
