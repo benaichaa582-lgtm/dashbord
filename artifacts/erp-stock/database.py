@@ -132,16 +132,18 @@ def get_stock_by_item():
 
 def deduct_from_lots_fifo(item_id, quantity, date_str, source='manual', notes=None):
     """
-    Déduit une quantité d'un article en utilisant la méthode FEFO
-    (First Expired First Out — lot expirant le plus tôt en premier).
+    Déduit une quantité d'un article en prioritisant les lots les plus petits
+    (remaining_quantity ASC) pour vider les lots partiels en premier,
+    puis FEFO (expiration_date ASC) comme critère secondaire.
     Retourne un dict: { leftover, used_lots }
     """
     conn = get_db()
-    # FEFO: trier par date d'expiration ASC, puis par ID (FIFO à égalité)
+    # Priorité: plus petite quantité restante d'abord (finir les lots partiels)
+    # puis par date d'expiration (FEFO) comme critère secondaire
     lots = conn.execute("""
         SELECT * FROM stock_lots
         WHERE item_id = ? AND remaining_quantity > 0 AND status NOT IN ('EXPIRED', 'CONSUMED')
-        ORDER BY expiration_date ASC, id ASC
+        ORDER BY remaining_quantity ASC, expiration_date ASC, id ASC
     """, (item_id,)).fetchall()
 
     remaining = quantity

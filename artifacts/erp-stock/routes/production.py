@@ -175,7 +175,7 @@ def check_stock_for_production():
             SELECT id, remaining_quantity, expiration_date
             FROM stock_lots
             WHERE item_id = ? AND remaining_quantity > 0 AND status NOT IN ('EXPIRED', 'CONSUMED')
-            ORDER BY expiration_date ASC, id ASC
+            ORDER BY remaining_quantity ASC, expiration_date ASC, id ASC
         """, (ingredient['item_id'],)).fetchall()
 
         available = sum(l['remaining_quantity'] for l in lots)
