@@ -1,32 +1,49 @@
 {% extends "base.html" %}
-{% block title %}Tableau de bord — ERP Stock{% endblock %}
+{% block title %}Tableau de bord — EDDIK ERP{% endblock %}
 {% block page_title %}Tableau de bord{% endblock %}
 
 {% block content %}
 <div class="stats-grid" id="stats-grid">
-    <div class="stat-card">
-        <div class="stat-icon blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/></svg></div>
+    <div class="stat-card blue">
+        <div class="stat-icon blue">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16z"/>
+            </svg>
+        </div>
         <div class="stat-content">
             <div class="stat-label">Articles en stock</div>
             <div class="stat-value" id="stat-articles">—</div>
         </div>
     </div>
-    <div class="stat-card">
-        <div class="stat-icon green"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg></div>
+    <div class="stat-card green">
+        <div class="stat-icon green">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M5 12h14M12 5l7 7-7 7"/>
+            </svg>
+        </div>
         <div class="stat-content">
             <div class="stat-label">Entrées aujourd'hui</div>
             <div class="stat-value" id="stat-entrees">—</div>
         </div>
     </div>
-    <div class="stat-card">
-        <div class="stat-icon orange"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 12H5M12 19l-7-7 7-7"/></svg></div>
+    <div class="stat-card orange">
+        <div class="stat-icon orange">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M19 12H5M12 19l-7-7 7-7"/>
+            </svg>
+        </div>
         <div class="stat-content">
             <div class="stat-label">Sorties aujourd'hui</div>
             <div class="stat-value" id="stat-sorties">—</div>
         </div>
     </div>
-    <div class="stat-card">
-        <div class="stat-icon purple"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.07 4.93l-1.41 1.41M6.34 17.66l-1.41 1.41M2 12h2M20 12h2M6.34 6.34L4.93 4.93M17.66 17.66l1.41 1.41M12 2v2M12 20v2"/></svg></div>
+    <div class="stat-card purple">
+        <div class="stat-icon purple">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 2L2 7l10 5 10-5-10-5z"/>
+                <path d="M2 17l10 5 10-5M2 12l10 5 10-5"/>
+            </svg>
+        </div>
         <div class="stat-content">
             <div class="stat-label">Productions aujourd'hui</div>
             <div class="stat-value" id="stat-prod">—</div>
@@ -34,29 +51,27 @@
     </div>
 </div>
 
-<!-- Alertes -->
 <div class="alerts-section" id="alerts-section"></div>
 
-<!-- Graphiques -->
 <div class="charts-grid">
     <div class="card chart-card">
         <div class="card-header">
             <h3>Mouvements — 7 derniers jours</h3>
         </div>
-        <canvas id="chart-mouvements" height="120"></canvas>
+        <canvas id="chart-mouvements" height="130"></canvas>
     </div>
     <div class="card chart-card">
         <div class="card-header">
             <h3>Répartition du stock par type</h3>
         </div>
-        <canvas id="chart-types" height="120"></canvas>
+        <canvas id="chart-types" height="130"></canvas>
     </div>
 </div>
 
-<!-- Stock actuel -->
 <div class="card">
     <div class="card-header">
         <h3>Stock actuel par article</h3>
+        <span id="stock-count" style="font-size:12px;color:var(--text-muted);font-weight:500"></span>
     </div>
     <div class="table-wrap">
         <table class="table" id="table-stock">
@@ -69,7 +84,9 @@
                     <th>Statut</th>
                 </tr>
             </thead>
-            <tbody id="tbody-stock"></tbody>
+            <tbody id="tbody-stock">
+                <tr><td colspan="5" class="loading-cell">Chargement…</td></tr>
+            </tbody>
         </table>
     </div>
 </div>
@@ -79,75 +96,78 @@
 <script>
 let chartMvt, chartTypes;
 
+const CHART_DEFAULTS = {
+    font: { family: "'Inter', system-ui, sans-serif" },
+    color: '#6b7280',
+};
+Chart.defaults.font.family = CHART_DEFAULTS.font.family;
+Chart.defaults.color = CHART_DEFAULTS.color;
+
 async function loadDashboard() {
     const data = await fetchJSON('/json/dashboard/stats');
     if (!data) return;
 
     document.getElementById('stat-articles').textContent = data.total_items;
-    document.getElementById('stat-entrees').textContent = fmtQty(data.entries_today.qty) + ' (' + data.entries_today.cnt + ' mvt)';
-    document.getElementById('stat-sorties').textContent = fmtQty(data.outputs_today.qty) + ' (' + data.outputs_today.cnt + ' mvt)';
-    document.getElementById('stat-prod').textContent = fmtQty(data.prod_today.qty) + ' (' + data.prod_today.cnt + ' lots)';
+    document.getElementById('stat-entrees').textContent =
+        fmtQty(data.entries_today.qty) + ' (' + data.entries_today.cnt + ' mvt)';
+    document.getElementById('stat-sorties').textContent =
+        fmtQty(data.outputs_today.qty) + ' (' + data.outputs_today.cnt + ' mvt)';
+    document.getElementById('stat-prod').textContent =
+        fmtQty(data.prod_today.qty) + ' (' + data.prod_today.cnt + ' lots)';
 
     // Alertes
     const alertsEl = document.getElementById('alerts-section');
     let alertsHtml = '';
     if (data.expired.cnt > 0) {
         alertsHtml += `<div class="alert-banner expired" style="cursor:pointer" onclick="window.location='/expiration?status=expired'">
-            <div style="display:flex;justify-content:space-between;align-items:center">
-                <span><strong>⛔ ${data.expired.cnt} lot(s) expiré(s)</strong> — ${fmtQty(data.expired.qty)} unités perdues. Action immédiate requise.</span>
-                <span style="font-size:12px;opacity:0.8">Voir détails →</span>
-            </div>
+            <span>⛔ <strong>${data.expired.cnt} lot(s) expiré(s)</strong> — ${fmtQty(data.expired.qty)} unités perdues. Action immédiate requise.</span>
+            <span style="font-size:12px;white-space:nowrap;font-weight:600">Voir détails →</span>
         </div>`;
     }
     if (data.expiring_soon.length > 0) {
         const critical = data.expiring_soon.filter(e => Math.round(e.days_left) < 7);
         if (critical.length > 0) {
-            alertsHtml += `<div class="alert-banner expired" style="cursor:pointer;background:#fff5f5;border-left-color:#f97316" onclick="window.location='/expiration'">
-                <div style="display:flex;justify-content:space-between;align-items:center">
-                    <span><strong>🔴 ${critical.length} lot(s) expirent dans moins de 7 jours</strong> — ${critical.slice(0,3).map(e => `${e.name} (${Math.round(e.days_left)}j)`).join(', ')}</span>
-                    <span style="font-size:12px;opacity:0.8">Voir expiration →</span>
-                </div>
+            alertsHtml += `<div class="alert-banner expiring" style="cursor:pointer;border-left:3px solid #f97316" onclick="window.location='/expiration'">
+                <span>🔴 <strong>${critical.length} lot(s) expirent dans moins de 7 jours</strong> — ${critical.slice(0,3).map(e => `${e.name} (${Math.round(e.days_left)}j)`).join(', ')}</span>
+                <span style="font-size:12px;white-space:nowrap;font-weight:600">Voir expiration →</span>
             </div>`;
         }
         const warning = data.expiring_soon.filter(e => Math.round(e.days_left) >= 7);
         if (warning.length > 0) {
-            alertsHtml += `<div class="alert-banner expiring" style="cursor:pointer" onclick="window.location='/expiration'">
-                <div style="display:flex;justify-content:space-between;align-items:center">
-                    <span><strong>⚠️ ${warning.length} lot(s) expirent bientôt</strong> — ${warning.slice(0,3).map(e => `${e.name} (${Math.round(e.days_left)}j)`).join(', ')}</span>
-                    <span style="font-size:12px;opacity:0.8">Voir expiration →</span>
-                </div>
+            alertsHtml += `<div class="alert-banner low-stock" style="cursor:pointer;border-left:3px solid #f59e0b" onclick="window.location='/expiration'">
+                <span>⚠️ <strong>${warning.length} lot(s) expirent bientôt</strong> — ${warning.slice(0,3).map(e => `${e.name} (${Math.round(e.days_left)}j)`).join(', ')}</span>
+                <span style="font-size:12px;white-space:nowrap;font-weight:600">Voir expiration →</span>
             </div>`;
         }
     }
     if (data.low_stock.length > 0) {
         alertsHtml += `<div class="alert-banner low-stock" style="cursor:pointer" onclick="window.location='/stock'">
-            <div style="display:flex;justify-content:space-between;align-items:center">
-                <span><strong>📉 ${data.low_stock.length} article(s) sous le stock minimum</strong> — ${data.low_stock.slice(0,5).map(s => s.name).join(', ')}</span>
-                <span style="font-size:12px;opacity:0.8">Voir stock →</span>
-            </div>
+            <span>📉 <strong>${data.low_stock.length} article(s) sous le stock minimum</strong> — ${data.low_stock.slice(0,5).map(s => s.name).join(', ')}</span>
+            <span style="font-size:12px;white-space:nowrap;font-weight:600">Voir stock →</span>
         </div>`;
     }
     if (!alertsHtml) {
-        alertsHtml = `<div class="alert-banner" style="background:#f0fdf4;border-left:4px solid #22c55e;color:#166534">
-            <strong>✅ Tout est en ordre</strong> — Aucune alerte de stock ou d'expiration
+        alertsHtml = `<div class="alert-banner" style="background:#f0fdf4;border:1px solid #bbf7d0;border-left:3px solid #22c55e;color:#166534">
+            ✅ <strong>Tout est en ordre</strong> — Aucune alerte de stock ou d'expiration
         </div>`;
     }
     alertsEl.innerHTML = alertsHtml;
 
     // Tableau stock
     const tbody = document.getElementById('tbody-stock');
+    document.getElementById('stock-count').textContent = data.stock.length + ' articles';
     tbody.innerHTML = data.stock.map(s => {
-        const pct = s.minimum_stock > 0 ? (s.stock / s.minimum_stock * 100) : 100;
         const statusClass = s.stock <= 0 ? 'badge-red' : (s.stock <= s.minimum_stock ? 'badge-orange' : 'badge-green');
         const statusLabel = s.stock <= 0 ? 'Épuisé' : (s.stock <= s.minimum_stock ? 'Faible' : 'Normal');
-        return `<tr>
+        const rowClass = s.stock <= 0 ? 'row-alert' : (s.stock <= s.minimum_stock && s.minimum_stock > 0 ? 'row-warning' : '');
+        return `<tr class="${rowClass}">
             <td><strong>${s.name}</strong></td>
             <td><span class="badge badge-type-${s.type.toLowerCase()}">${s.type}</span></td>
-            <td>${fmtQty(s.stock)}</td>
-            <td>${fmtQty(s.minimum_stock)}</td>
+            <td><strong>${fmtQty(s.stock)}</strong></td>
+            <td style="color:var(--text-muted)">${fmtQty(s.minimum_stock)}</td>
             <td><span class="badge ${statusClass}">${statusLabel}</span></td>
         </tr>`;
-    }).join('');
+    }).join('') || '<tr><td colspan="5" class="empty-cell">Aucun article trouvé</td></tr>';
 
     // Chart mouvements
     const labels = data.chart_data.map(d => d.date.slice(5));
@@ -159,11 +179,20 @@ async function loadDashboard() {
         data: {
             labels,
             datasets: [
-                { label: 'Entrées', data: entrees, backgroundColor: '#22c55e', borderRadius: 4 },
-                { label: 'Sorties', data: sorties, backgroundColor: '#f97316', borderRadius: 4 }
+                { label: 'Entrées', data: entrees, backgroundColor: '#22c55e', borderRadius: 5, borderSkipped: false },
+                { label: 'Sorties', data: sorties, backgroundColor: '#f97316', borderRadius: 5, borderSkipped: false }
             ]
         },
-        options: { responsive: true, plugins: { legend: { position: 'top' } }, scales: { x: { grid: { display: false } } } }
+        options: {
+            responsive: true,
+            plugins: {
+                legend: { position: 'top', labels: { usePointStyle: true, pointStyle: 'circle', padding: 16, font: { size: 12, weight: '600' } } }
+            },
+            scales: {
+                x: { grid: { display: false }, ticks: { font: { size: 11 } } },
+                y: { grid: { color: '#f3f4f6' }, ticks: { font: { size: 11 } } }
+            }
+        }
     });
 
     // Chart types
@@ -173,9 +202,21 @@ async function loadDashboard() {
         type: 'doughnut',
         data: {
             labels: typeDist.map(t => t.type),
-            datasets: [{ data: typeDist.map(t => t.stock), backgroundColor: ['#2563eb', '#22c55e', '#a855f7', '#f97316'] }]
+            datasets: [{
+                data: typeDist.map(t => t.stock),
+                backgroundColor: ['#2563eb', '#22c55e', '#a855f7', '#f97316', '#06b6d4'],
+                borderWidth: 2,
+                borderColor: '#ffffff',
+                hoverOffset: 6
+            }]
         },
-        options: { responsive: true, plugins: { legend: { position: 'right' } } }
+        options: {
+            responsive: true,
+            plugins: {
+                legend: { position: 'right', labels: { usePointStyle: true, pointStyle: 'circle', padding: 14, font: { size: 12, weight: '600' } } }
+            },
+            cutout: '65%'
+        }
     });
 }
 
