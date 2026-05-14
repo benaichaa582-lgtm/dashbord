@@ -1,17 +1,30 @@
 {% extends "base.html" %}
-{% block title %}Lots — ERP Stock{% endblock %}
+{% block title %}Lots — EDDIK ERP{% endblock %}
 {% block page_title %}Gestion des lots{% endblock %}
 {% block topbar_actions %}
 <div class="filter-group">
     <button class="btn btn-sm btn-secondary filter-btn active" onclick="setFilter('', this)">Tous</button>
     <button class="btn btn-sm btn-secondary filter-btn" onclick="setFilter('VALID', this)">Valides</button>
     <button class="btn btn-sm btn-secondary filter-btn" onclick="setFilter('EXPIRED', this)">Expirés</button>
+    <button class="btn btn-sm btn-secondary filter-btn" onclick="setFilter('CONSUMED', this)">Consommés</button>
 </div>
 <input type="search" id="search-input" class="search-input" placeholder="Rechercher…" oninput="loadLots()">
+<button class="btn btn-sm btn-danger" onclick="archiveAll()" id="btn-archive-all" style="display:none" title="Archiver tous les lots expirés et consommés">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>
+    Tout archiver
+</button>
+<label style="display:flex;align-items:center;gap:6px;font-size:13px;color:var(--text-muted);cursor:pointer;user-select:none">
+    <input type="checkbox" id="show-archived" onchange="loadLots()" style="cursor:pointer">
+    Voir archivés
+</label>
 {% endblock %}
 
 {% block content %}
 <div class="card">
+    <div class="card-header">
+        <h3>Historique des lots <span id="lots-count" style="font-size:12px;color:var(--text-muted);font-weight:500"></span></h3>
+        <span id="archived-info" style="font-size:12px;color:var(--text-muted)"></span>
+    </div>
     <div class="table-wrap">
         <table class="table">
             <thead>
@@ -21,16 +34,14 @@
                     <th>Type</th>
                     <th>Quantité</th>
                     <th>Restant</th>
-                    <th>Date d'entrée</th>
                     <th>Expiration</th>
                     <th>Jours restants</th>
                     <th>Statut</th>
-                    <th>Source</th>
-                    <th>Traçabilité</th>
+                    <th>Actions</th>
                 </tr>
             </thead>
             <tbody id="tbody-lots">
-                <tr><td colspan="11" class="loading-cell">Chargement…</td></tr>
+                <tr><td colspan="9" class="loading-cell">Chargement…</td></tr>
             </tbody>
         </table>
     </div>
@@ -46,66 +57,169 @@
         <div id="modal-trace-body"></div>
     </div>
 </div>
+
+<!-- Modal confirmation archive -->
+<div id="modal-archive" class="modal-overlay hidden">
+    <div class="modal-box" style="max-width:420px">
+        <div class="modal-header">
+            <h3>Archiver ce lot</h3>
+            <button onclick="document.getElementById('modal-archive').classList.add('hidden')" class="modal-close">&times;</button>
+        </div>
+        <div style="padding:22px">
+            <p style="color:var(--text-secondary);line-height:1.6;margin-bottom:18px">
+                Le lot <strong id="archive-lot-label"></strong> sera masqué des listes Stock et Lots.<br>
+                <span style="color:var(--text-muted);font-size:13px">Les mouvements historiques restent intacts dans les rapports.</span>
+            </p>
+            <div style="display:flex;gap:10px;justify-content:flex-end">
+                <button class="btn btn-secondary" onclick="document.getElementById('modal-archive').classList.add('hidden')">Annuler</button>
+                <button class="btn btn-danger" onclick="confirmArchive()" id="btn-confirm-archive">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/></svg>
+                    Archiver
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
 {% endblock %}
 
 {% block scripts %}
 <script>
 let currentStatus = '';
+let pendingArchiveLotId = null;
 
 function setFilter(status, btn) {
     currentStatus = status;
     document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
+    // Show "Tout archiver" only when filtering expired or consumed
+    document.getElementById('btn-archive-all').style.display =
+        (status === 'EXPIRED' || status === 'CONSUMED' || status === '') ? '' : 'none';
     loadLots();
 }
 
 async function loadLots() {
     const search = document.getElementById('search-input').value;
+    const showArchived = document.getElementById('show-archived').checked;
     const params = new URLSearchParams();
     if (currentStatus) params.set('status', currentStatus);
     if (search) params.set('search', search);
+    if (showArchived) params.set('archived', '1');
+
     const data = await fetchJSON('/json/lots?' + params);
     if (!data) return;
 
-    const tbody = document.getElementById('tbody-lots');
-    if (!data.length) { tbody.innerHTML = '<tr><td colspan="11" class="empty-cell">Aucun lot trouvé</td></tr>'; return; }
+    const lots = data.lots || [];
+    const archivedCount = data.archived_count || 0;
 
-    tbody.innerHTML = data.map(lot => {
+    document.getElementById('lots-count').textContent = lots.length + ' lot(s)';
+    document.getElementById('archived-info').textContent =
+        archivedCount > 0 ? `${archivedCount} lot(s) archivé(s)` : '';
+
+    const tbody = document.getElementById('tbody-lots');
+    if (!lots.length) {
+        tbody.innerHTML = '<tr><td colspan="9" class="empty-cell">Aucun lot trouvé</td></tr>';
+        return;
+    }
+
+    tbody.innerHTML = lots.map(lot => {
         const days = lot.days_left !== null ? Math.round(lot.days_left) : null;
         let statusClass, statusLabel, daysHtml;
-        if (lot.status === 'EXPIRED') {
+        if (lot.archived) {
+            statusClass = 'badge-grey'; statusLabel = 'Archivé';
+            daysHtml = '—';
+        } else if (lot.status === 'EXPIRED') {
             statusClass = 'badge-red'; statusLabel = 'Expiré';
             daysHtml = '<span class="text-danger">Expiré</span>';
-        } else if (days !== null && days <= 7) {
-            statusClass = 'badge-orange'; statusLabel = 'Bientôt';
-            daysHtml = `<span class="text-warning">${days}j</span>`;
         } else if (lot.status === 'CONSUMED') {
             statusClass = 'badge-grey'; statusLabel = 'Consommé';
             daysHtml = days !== null ? days + 'j' : '—';
+        } else if (days !== null && days <= 7) {
+            statusClass = 'badge-orange'; statusLabel = 'Bientôt';
+            daysHtml = `<span class="text-warning">${days}j</span>`;
         } else {
             statusClass = 'badge-green'; statusLabel = 'Valide';
             daysHtml = days !== null ? `<span class="text-success">${days}j</span>` : '—';
         }
+
         const usedPct = lot.quantity > 0 ? Math.round((1 - lot.remaining_quantity/lot.quantity)*100) : 100;
-        return `<tr>
+        const barColor = lot.remaining_quantity <= 0 ? '#9ca3af' : days !== null && days <= 7 ? '#f97316' : '#22c55e';
+
+        // Bouton action selon statut
+        let actionBtns = `<button class="btn btn-sm btn-secondary" onclick="showTrace(${lot.id})" title="Traçabilité">🔍</button>`;
+        if (!lot.archived && (lot.status === 'EXPIRED' || lot.status === 'CONSUMED')) {
+            actionBtns += ` <button class="btn btn-sm btn-danger" onclick="askArchive(${lot.id}, '${lot.item_name} #${lot.id}')" title="Archiver ce lot">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="12" height="12"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/></svg>
+            </button>`;
+        }
+        if (lot.archived) {
+            actionBtns += ` <button class="btn btn-sm btn-secondary" onclick="unarchiveLot(${lot.id})" title="Restaurer">↩</button>`;
+        }
+
+        const rowStyle = lot.archived ? 'opacity:0.5' : '';
+        return `<tr style="${rowStyle}">
             <td><strong>#${lot.id}</strong></td>
             <td>${lot.item_name}</td>
             <td><span class="badge badge-type-${lot.item_type.toLowerCase()}">${lot.item_type}</span></td>
             <td>${fmtQty(lot.quantity)}</td>
             <td>
-                <div class="qty-bar-wrap">
-                    <div class="qty-bar" style="width:${100-usedPct}%; background:${lot.remaining_quantity<=0?'#ef4444':days<=7?'#f97316':'#22c55e'}"></div>
-                </div>
+                <div class="qty-bar-wrap"><div class="qty-bar" style="width:${100-usedPct}%;background:${barColor}"></div></div>
                 ${fmtQty(lot.remaining_quantity)}
             </td>
-            <td>${lot.entry_date}</td>
-            <td>${lot.expiration_date}</td>
+            <td style="font-weight:600;color:${lot.status==='EXPIRED'?'#dc2626':''}">${lot.expiration_date}</td>
             <td>${daysHtml}</td>
             <td><span class="badge ${statusClass}">${statusLabel}</span></td>
-            <td><small>${lot.source || 'excel'}</small></td>
-            <td><button class="btn btn-sm btn-secondary" onclick="showTrace(${lot.id})">🔍 Trace</button></td>
+            <td style="display:flex;gap:4px;flex-wrap:wrap;min-width:90px">${actionBtns}</td>
         </tr>`;
     }).join('');
+}
+
+function askArchive(lotId, label) {
+    pendingArchiveLotId = lotId;
+    document.getElementById('archive-lot-label').textContent = label;
+    document.getElementById('modal-archive').classList.remove('hidden');
+}
+
+async function confirmArchive() {
+    if (!pendingArchiveLotId) return;
+    const btn = document.getElementById('btn-confirm-archive');
+    btn.disabled = true;
+    const res = await fetch(`/json/lots/${pendingArchiveLotId}/archive`, { method: 'POST' });
+    const data = await res.json();
+    btn.disabled = false;
+    document.getElementById('modal-archive').classList.add('hidden');
+    if (data.success) {
+        showToast('Lot archivé — toujours visible dans les rapports historiques', 'success');
+        loadLots();
+    } else {
+        showToast(data.error || 'Erreur lors de l\'archivage', 'error');
+    }
+    pendingArchiveLotId = null;
+}
+
+async function unarchiveLot(lotId) {
+    const res = await fetch(`/json/lots/${lotId}/unarchive`, { method: 'POST' });
+    const data = await res.json();
+    if (data.success) {
+        showToast('Lot restauré dans les listes', 'success');
+        loadLots();
+    }
+}
+
+async function archiveAll() {
+    const status = currentStatus || 'both';
+    const label = status === 'EXPIRED' ? 'expirés' : status === 'CONSUMED' ? 'consommés' : 'expirés et consommés';
+    if (!confirm(`Archiver tous les lots ${label} ? Ils seront masqués des listes mais resteront dans les rapports.`)) return;
+
+    const res = await fetch('/json/lots/archive-all', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: status === 'EXPIRED' ? 'expired' : status === 'CONSUMED' ? 'consumed' : 'both' })
+    });
+    const data = await res.json();
+    if (data.success) {
+        showToast(`${data.archived_count} lot(s) archivé(s)`, 'success');
+        loadLots();
+    }
 }
 
 async function showTrace(lotId) {
@@ -114,20 +228,20 @@ async function showTrace(lotId) {
     if (!data) return;
     const lot = data.lot;
     document.getElementById('modal-trace-title').textContent = `Traçabilité — LOT #${lot.id} (${lot.item_name})`;
-    let html = `<div class="trace-info">
-        <div class="trace-row"><span>Article:</span> <strong>${lot.item_name}</strong></div>
-        <div class="trace-row"><span>Quantité initiale:</span> ${fmtQty(lot.quantity)}</div>
-        <div class="trace-row"><span>Restant:</span> ${fmtQty(lot.remaining_quantity)}</div>
-        <div class="trace-row"><span>Entrée:</span> ${lot.entry_date}</div>
-        <div class="trace-row"><span>Expiration:</span> ${lot.expiration_date}</div>
-        <div class="trace-row"><span>Statut:</span> ${lot.status}</div>
-    </div>`;
+    let html = `<div style="padding:18px 22px 0"><div class="trace-info">
+        <div class="trace-row"><span>Article</span><strong>${lot.item_name}</strong></div>
+        <div class="trace-row"><span>Quantité initiale</span>${fmtQty(lot.quantity)}</div>
+        <div class="trace-row"><span>Restant</span>${fmtQty(lot.remaining_quantity)}</div>
+        <div class="trace-row"><span>Entrée</span>${lot.entry_date}</div>
+        <div class="trace-row"><span>Expiration</span>${lot.expiration_date}</div>
+        <div class="trace-row"><span>Statut</span>${lot.status}</div>
+    </div></div>`;
     if (data.mouvements.length) {
-        html += '<h4 style="margin:16px 0 8px">Mouvements liés</h4><div class="table-wrap"><table class="table"><thead><tr><th>Date</th><th>Type</th><th>Quantité</th><th>Source</th></tr></thead><tbody>';
+        html += '<div style="padding:0 22px 22px"><h4 style="margin:12px 0 8px;font-size:13px;color:var(--text-muted);text-transform:uppercase;letter-spacing:.5px">Mouvements liés</h4><div class="table-wrap"><table class="table"><thead><tr><th>Date</th><th>Type</th><th>Quantité</th><th>Source</th></tr></thead><tbody>';
         html += data.mouvements.map(m => `<tr>
             <td>${m.date}</td><td>${m.type}</td><td>${fmtQty(m.quantity)}</td><td>${m.source||'—'}</td>
         </tr>`).join('');
-        html += '</tbody></table></div>';
+        html += '</tbody></table></div></div>';
     }
     document.getElementById('modal-trace-body').innerHTML = html;
 }
