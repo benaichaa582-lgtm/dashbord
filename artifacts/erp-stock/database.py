@@ -87,6 +87,13 @@ def init_db():
     except Exception:
         pass
 
+    # Migration : ajouter archived à stock_lots si manquant
+    try:
+        cur.execute("ALTER TABLE stock_lots ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")
+        conn.commit()
+    except Exception:
+        pass
+
     conn.commit()
     conn.close()
 
