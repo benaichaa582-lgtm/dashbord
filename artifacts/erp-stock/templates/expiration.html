@@ -2,16 +2,6 @@
 {% block title %}Suivi expiration — EDDIK ERP{% endblock %}
 {% block page_title %}Suivi des dates d'expiration{% endblock %}
 {% block topbar_actions %}
-<div class="filter-group">
-    <button class="btn btn-sm btn-secondary exp-filter-btn active" onclick="setStatusFilter('', this)">Tous</button>
-    <button class="btn btn-sm btn-danger exp-filter-btn" onclick="setStatusFilter('expired', this)">Expirés</button>
-    <button class="btn btn-sm exp-filter-btn" style="background:#f97316;color:white;border:none;border-radius:6px;padding:6px 12px;cursor:pointer;font-weight:600" onclick="setStatusFilter('expiring', this)">Bientôt (&lt;30j)</button>
-    <button class="btn btn-sm btn-success exp-filter-btn" onclick="setStatusFilter('valid', this)">Valides (&gt;30j)</button>
-    <button class="btn btn-sm btn-secondary exp-filter-btn" onclick="setStatusFilter('consumed', this)">Consommés</button>
-</div>
-<select id="product-filter" class="select-input" style="min-width:180px" onchange="loadExpiration()">
-    <option value="">Tous les articles</option>
-</select>
 <button class="btn btn-sm btn-danger" onclick="archiveAllExpired()" id="btn-archive-all" title="Archiver tous les lots expirés et consommés">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 01-2 2H8a2 2 0 01-2-2L5 6"/></svg>
     Tout archiver
@@ -20,7 +10,38 @@
 
 {% block content %}
 
-<div class="stats-grid" id="exp-stats" style="grid-template-columns:repeat(4,1fr)"></div>
+<!-- Barre de filtres -->
+<div class="exp-filterbar">
+    <div class="exp-filter-tabs">
+        <button class="exp-tab active" data-status="" onclick="setStatusFilter('', this)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+            Tous
+        </button>
+        <button class="exp-tab" data-status="expired" onclick="setStatusFilter('expired', this)">
+            <span class="exp-dot" style="background:#dc2626"></span>
+            Expirés
+        </button>
+        <button class="exp-tab" data-status="expiring" onclick="setStatusFilter('expiring', this)">
+            <span class="exp-dot" style="background:#f97316"></span>
+            Bientôt (&lt;30j)
+        </button>
+        <button class="exp-tab" data-status="valid" onclick="setStatusFilter('valid', this)">
+            <span class="exp-dot" style="background:#16a34a"></span>
+            Valides (&gt;30j)
+        </button>
+        <button class="exp-tab" data-status="consumed" onclick="setStatusFilter('consumed', this)">
+            <span class="exp-dot" style="background:#9ca3af"></span>
+            Consommés
+        </button>
+    </div>
+    <div class="exp-filter-right">
+        <select id="product-filter" class="select-input" style="min-width:200px" onchange="loadExpiration()">
+            <option value="">Tous les articles</option>
+        </select>
+    </div>
+</div>
+
+<div class="stats-grid" id="exp-stats" style="grid-template-columns:repeat(4,1fr);margin-top:0"></div>
 
 <div class="card" style="margin-top:4px">
     <div class="card-header">
@@ -81,12 +102,8 @@ let pendingArchiveExpLotId = null;
 
 function setStatusFilter(status, btn) {
     currentStatusFilter = status;
-    document.querySelectorAll('.exp-filter-btn').forEach(b => {
-        b.classList.remove('active');
-        b.style.opacity = '0.65';
-    });
+    document.querySelectorAll('.exp-tab').forEach(b => b.classList.remove('active'));
     btn.classList.add('active');
-    btn.style.opacity = '1';
     loadExpiration();
 }
 
@@ -247,14 +264,56 @@ async function archiveAllExpired() {
     }
 }
 
-// Init
-document.querySelectorAll('.exp-filter-btn').forEach(b => b.style.opacity = '0.65');
-document.querySelectorAll('.exp-filter-btn')[0].style.opacity = '1';
 loadExpiration();
 </script>
 <style>
 .row-expired  { background: #fef2f2 !important; }
 .row-critical { background: #fff5f5 !important; }
 .row-warning  { background: #fff7ed !important; }
+
+.exp-filterbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 8px 14px;
+    margin-bottom: 16px;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.05);
+}
+.exp-filter-tabs {
+    display: flex;
+    gap: 4px;
+}
+.exp-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 7px 14px;
+    border: none;
+    background: transparent;
+    border-radius: 8px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text-secondary);
+    cursor: pointer;
+    transition: background 0.15s, color 0.15s;
+}
+.exp-tab:hover { background: var(--bg-secondary); color: var(--text-primary); }
+.exp-tab.active {
+    background: var(--primary);
+    color: #fff;
+    font-weight: 600;
+}
+.exp-tab.active svg { stroke: #fff; }
+.exp-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+.exp-filter-right { display: flex; align-items: center; gap: 8px; }
 </style>
 {% endblock %}
