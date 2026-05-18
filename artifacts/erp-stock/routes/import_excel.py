@@ -230,12 +230,12 @@ def delete_lots_for_item_date(conn, item_id, entry_date, sources):
 
 
 def insert_movement(conn, item_id, op_type, qty, row_date, shelf_life_days, source='excel',
-                    replace=False, check_duplicate=True, dlc_date=None):
+                    replace=False, check_duplicate=True, dlc_date=None, default_dlc=None):
     """
     Insère un lot + mouvement.
     - Si check_duplicate=True et le lot existe déjà → retourne (None, None) sans insérer.
     - Si replace=True → supprime les lots existants avant d'insérer.
-    - Si dlc_date est fourni, il est utilisé comme date d'expiration (sinon calcul auto).
+    - Priorité DLC : dlc_date (saisi à l'import) > default_dlc (défaut article) > calcul auto (shelf_life_days).
     Retourne (lot_id, exp_date) ou (None, None) si doublon ignoré.
     """
     if replace:
@@ -247,6 +247,8 @@ def insert_movement(conn, item_id, op_type, qty, row_date, shelf_life_days, sour
 
     if dlc_date:
         exp_date = dlc_date
+    elif default_dlc:
+        exp_date = default_dlc
     else:
         exp_date = (date.fromisoformat(row_date) + timedelta(days=shelf_life_days)).isoformat()
     cur = conn.execute("""
@@ -444,7 +446,7 @@ def _import_wide(df, wide_cols):
                     lot_id, exp = insert_movement(
                         conn, item['id'], 'IN', qty_init, report_date,
                         item['shelf_life_days'], source='excel_init', replace=replace,
-                        dlc_date=dlc_date)
+                        dlc_date=dlc_date, default_dlc=item.get('default_dlc'))
                     if lot_id is None:
                         was_skipped = True
                         ops_done.append(f'Stock initial {qty_init} → déjà importé (ignoré)')
@@ -458,7 +460,7 @@ def _import_wide(df, wide_cols):
                     lot_id, exp = insert_movement(
                         conn, item['id'], 'IN', qty_in, report_date,
                         item['shelf_life_days'], source='excel', replace=replace,
-                        dlc_date=dlc_date)
+                        dlc_date=dlc_date, default_dlc=item.get('default_dlc'))
                     if lot_id is None:
                         was_skipped = True
                         ops_done.append(f'Entrée {qty_in} → déjà importée (ignorée)')
@@ -472,7 +474,7 @@ def _import_wide(df, wide_cols):
                     lot_id, exp = insert_movement(
                         conn, item['id'], 'PRODUCTION', qty_prod, report_date,
                         item['shelf_life_days'], source='excel_prod', replace=replace,
-                        dlc_date=dlc_date)
+                        dlc_date=dlc_date, default_dlc=item.get('default_dlc'))
                     if lot_id is None:
                         was_skipped = True
                         ops_done.append(f'Production {qty_prod} → déjà importée (ignorée)')
@@ -603,7 +605,7 @@ def _import_long(df):
             if op == 'IN':
                 lot_id, exp_date = insert_movement(
                     conn, item['id'], 'IN', qty, row_date, item['shelf_life_days'],
-                    replace=replace, dlc_date=dlc_date)
+                    replace=replace, dlc_date=dlc_date, default_dlc=item.get('default_dlc'))
                 conn.commit()
                 if lot_id is None:
                     results['skipped'] += 1
@@ -628,7 +630,7 @@ def _import_long(df):
             elif op == 'PRODUCTION':
                 lot_id, exp_date = insert_movement(
                     conn, item['id'], 'PRODUCTION', qty, row_date, item['shelf_life_days'],
-                    source='excel_prod', replace=replace, dlc_date=dlc_date)
+                    source='excel_prod', replace=replace, dlc_date=dlc_date, default_dlc=item.get('default_dlc'))
                 if lot_id is None:
                     results['skipped'] += 1
                     results['skipped_details'].append(

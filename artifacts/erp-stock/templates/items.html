@@ -10,10 +10,10 @@
     <div class="table-wrap">
         <table class="table">
             <thead>
-                <tr><th>Nom</th><th>Type</th><th>DLC (jours)</th><th>Stock minimum</th><th>Actions</th></tr>
+                <tr><th>Nom</th><th>Type</th><th>DLC par défaut</th><th>Prochaine DLC (lots)</th><th>Stock minimum</th><th>Actions</th></tr>
             </thead>
             <tbody id="tbody-items">
-                <tr><td colspan="5" class="loading-cell">Chargement…</td></tr>
+                <tr><td colspan="6" class="loading-cell">Chargement…</td></tr>
             </tbody>
         </table>
     </div>
@@ -40,9 +40,9 @@
                 </select>
             </div>
             <div class="form-group">
-                <label>Durée de vie (jours) *</label>
-                <input type="number" id="item-shelf" class="form-input" required min="1" value="30">
-                <small>Utilisé pour calculer automatiquement la date d'expiration</small>
+                <label>DLC par défaut</label>
+                <input type="date" id="item-dlc" class="form-input">
+                <small>Date d'expiration utilisée par défaut lors des imports (si non précisée à l'import)</small>
             </div>
             <div class="form-group">
                 <label>Stock minimum</label>
@@ -63,15 +63,16 @@ async function loadItems() {
     const data = await fetchJSON('/json/items');
     if (!data) return;
     const tbody = document.getElementById('tbody-items');
-    if (!data.length) { tbody.innerHTML = '<tr><td colspan="5" class="empty-cell">Aucun article</td></tr>'; return; }
+    if (!data.length) { tbody.innerHTML = '<tr><td colspan="6" class="empty-cell">Aucun article</td></tr>'; return; }
     tbody.innerHTML = data.map(item => `<tr>
         <td><strong>${item.name}</strong></td>
         <td><span class="badge badge-type-${item.type.toLowerCase()}">${item.type}</span></td>
-        <td>${item.shelf_life_days} jours</td>
+        <td>${item.default_dlc ? `<span style="font-weight:600">${item.default_dlc}</span>` : '<span style="color:#9ca3af">—</span>'}</td>
+        <td>${item.next_dlc ? `<span style="font-weight:600;color:#2d6a4f">${item.next_dlc}</span>` : '<span style="color:#9ca3af">—</span>'}</td>
         <td>${item.minimum_stock}</td>
         <td>
-            <button class="btn btn-sm btn-secondary" onclick="editItem(${item.id},'${item.name}','${item.type}',${item.shelf_life_days},${item.minimum_stock})">Modifier</button>
-            <button class="btn btn-sm btn-danger" onclick="deleteItem(${item.id},'${item.name}')">Supprimer</button>
+            <button class="btn btn-sm btn-secondary" onclick="editItem(${item.id},'${item.name.replace(/'/g,"\\'")}','${item.type}','${item.default_dlc||''}',${item.minimum_stock})">Modifier</button>
+            <button class="btn btn-sm btn-danger" onclick="deleteItem(${item.id},'${item.name.replace(/'/g,"\\'")}')">Supprimer</button>
         </td>
     </tr>`).join('');
 }
@@ -81,17 +82,17 @@ function showAddModal() {
     document.getElementById('item-id').value = '';
     document.getElementById('item-name').value = '';
     document.getElementById('item-type').value = 'RAW';
-    document.getElementById('item-shelf').value = 30;
+    document.getElementById('item-dlc').value = '';
     document.getElementById('item-min').value = 0;
     document.getElementById('modal-item').classList.remove('hidden');
 }
 
-function editItem(id, name, type, shelf, minStock) {
+function editItem(id, name, type, dlc, minStock) {
     document.getElementById('modal-item-title').textContent = 'Modifier l\'article';
     document.getElementById('item-id').value = id;
     document.getElementById('item-name').value = name;
     document.getElementById('item-type').value = type;
-    document.getElementById('item-shelf').value = shelf;
+    document.getElementById('item-dlc').value = dlc || '';
     document.getElementById('item-min').value = minStock;
     document.getElementById('modal-item').classList.remove('hidden');
 }
@@ -102,7 +103,7 @@ async function saveItem(e) {
     const payload = {
         name: document.getElementById('item-name').value,
         type: document.getElementById('item-type').value,
-        shelf_life_days: document.getElementById('item-shelf').value,
+        default_dlc: document.getElementById('item-dlc').value || null,
         minimum_stock: document.getElementById('item-min').value,
     };
     const url = id ? `/json/items/${id}` : '/json/items';

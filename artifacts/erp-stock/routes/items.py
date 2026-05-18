@@ -12,7 +12,14 @@ def articles():
 @items_bp.route('/json/items', methods=['GET'])
 def api_items():
     conn = get_db()
-    rows = conn.execute("SELECT * FROM items ORDER BY name").fetchall()
+    rows = conn.execute("""
+        SELECT i.*,
+               MIN(CASE WHEN sl.status='VALID' AND sl.remaining_quantity>0 THEN sl.expiration_date END) as next_dlc
+        FROM items i
+        LEFT JOIN stock_lots sl ON sl.item_id = i.id AND (sl.archived=0 OR sl.archived IS NULL)
+        GROUP BY i.id
+        ORDER BY i.name
+    """).fetchall()
     conn.close()
     return jsonify([dict(r) for r in rows])
 
@@ -25,11 +32,12 @@ def create_item():
     conn = get_db()
     try:
         cur = conn.execute("""
-            INSERT INTO items (name, type, shelf_life_days, minimum_stock)
-            VALUES (?, ?, ?, ?)
+            INSERT INTO items (name, type, shelf_life_days, minimum_stock, default_dlc)
+            VALUES (?, ?, ?, ?, ?)
         """, (data['name'].strip(), data.get('type', 'RAW'),
-              int(data.get('shelf_life_days', 30)),
-              float(data.get('minimum_stock', 0))))
+              30,
+              float(data.get('minimum_stock', 0)),
+              data.get('default_dlc') or None))
         conn.commit()
         item_id = cur.lastrowid
         conn.close()
@@ -45,11 +53,12 @@ def update_item(item_id):
     conn = get_db()
     try:
         conn.execute("""
-            UPDATE items SET name=?, type=?, shelf_life_days=?, minimum_stock=?
+            UPDATE items SET name=?, type=?, minimum_stock=?, default_dlc=?
             WHERE id=?
         """, (data['name'].strip(), data.get('type', 'RAW'),
-              int(data.get('shelf_life_days', 30)),
-              float(data.get('minimum_stock', 0)), item_id))
+              float(data.get('minimum_stock', 0)),
+              data.get('default_dlc') or None,
+              item_id))
         conn.commit()
         conn.close()
         return jsonify({'success': True})

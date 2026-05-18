@@ -18,13 +18,14 @@ def api_stock():
     search = request.args.get('search', '')
 
     query = """
-        SELECT i.id, i.name, i.type, i.shelf_life_days, i.minimum_stock,
+        SELECT i.id, i.name, i.type, i.minimum_stock, i.default_dlc,
                COALESCE(SUM(CASE WHEN sm.type='IN' THEN sm.quantity ELSE 0 END),0) as total_entrees,
                COALESCE(SUM(CASE WHEN sm.type IN('OUT','CONSUMPTION') THEN sm.quantity ELSE 0 END),0) as total_sorties,
                COALESCE(SUM(CASE WHEN sm.type='IN' THEN sm.quantity ELSE 0 END),0)
                - COALESCE(SUM(CASE WHEN sm.type IN('OUT','CONSUMPTION') THEN sm.quantity ELSE 0 END),0) as stock_actuel,
                COUNT(DISTINCT CASE WHEN sl.status='VALID' AND sl.remaining_quantity>0 THEN sl.id END) as lots_valides,
-               COUNT(DISTINCT CASE WHEN sl.status='EXPIRED' AND sl.remaining_quantity>0 THEN sl.id END) as lots_expires
+               COUNT(DISTINCT CASE WHEN sl.status='EXPIRED' AND sl.remaining_quantity>0 THEN sl.id END) as lots_expires,
+               MIN(CASE WHEN sl.status='VALID' AND sl.remaining_quantity>0 AND (sl.archived=0 OR sl.archived IS NULL) THEN sl.expiration_date END) as next_dlc
         FROM items i
         LEFT JOIN stock_movements sm ON sm.item_id=i.id
         LEFT JOIN stock_lots sl ON sl.item_id=i.id

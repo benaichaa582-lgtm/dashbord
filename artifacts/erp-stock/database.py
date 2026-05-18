@@ -94,6 +94,13 @@ def init_db():
     except Exception:
         pass
 
+    # Migration : ajouter default_dlc à items si manquant
+    try:
+        cur.execute("ALTER TABLE items ADD COLUMN default_dlc TEXT")
+        conn.commit()
+    except Exception:
+        pass
+
     conn.commit()
     conn.close()
 

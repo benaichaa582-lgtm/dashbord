@@ -19,7 +19,7 @@
                 <tr>
                     <th>Article</th>
                     <th>Type</th>
-                    <th>DLC (jours)</th>
+                    <th>Prochaine DLC</th>
                     <th>Stock actuel</th>
                     <th>Stock minimum</th>
                     <th>Lots valides</th>
@@ -76,7 +76,7 @@ async function loadStock() {
         return `<tr class="${isEmpty ? 'row-alert' : ''}">
             <td><strong>${s.name}</strong></td>
             <td><span class="badge badge-type-${s.type.toLowerCase()}">${typeLabel(s.type)}</span></td>
-            <td>${s.shelf_life_days}j</td>
+            <td>${s.next_dlc ? `<span style="font-weight:600;color:#2d6a4f">${s.next_dlc}</span>` : '<span style="color:#9ca3af">—</span>'}</td>
             <td class="${isLow ? 'text-warning' : ''}">${fmtQty(s.stock_actuel)}</td>
             <td>${fmtQty(s.minimum_stock)}</td>
             <td>${s.lots_valides}</td>
