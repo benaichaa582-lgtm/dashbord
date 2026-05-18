@@ -67,7 +67,7 @@ async function loadItems() {
     tbody.innerHTML = data.map(item => `<tr>
         <td><strong>${item.name}</strong></td>
         <td><span class="badge badge-type-${item.type.toLowerCase()}">${item.type}</span></td>
-        <td>${item.next_dlc ? `<span style="font-weight:600;color:#2d6a4f">${item.next_dlc}</span>` : '<span style="color:#9ca3af">—</span>'}</td>
+        <td>${item.default_dlc ? `<span style="font-weight:600;color:#2d6a4f">${item.default_dlc}</span>` : '<span style="color:#9ca3af">—</span>'}</td>
         <td>${item.minimum_stock}</td>
         <td>
             <button class="btn btn-sm btn-secondary" onclick="editItem(${item.id},'${item.name.replace(/'/g,"\\'")}','${item.type}','${item.default_dlc||''}',${item.minimum_stock})">Modifier</button>
