@@ -230,11 +230,12 @@ def delete_lots_for_item_date(conn, item_id, entry_date, sources):
 
 
 def insert_movement(conn, item_id, op_type, qty, row_date, shelf_life_days, source='excel',
-                    replace=False, check_duplicate=True):
+                    replace=False, check_duplicate=True, dlc_date=None):
     """
     Insère un lot + mouvement.
     - Si check_duplicate=True et le lot existe déjà → retourne (None, None) sans insérer.
     - Si replace=True → supprime les lots existants avant d'insérer.
+    - Si dlc_date est fourni, il est utilisé comme date d'expiration (sinon calcul auto).
     Retourne (lot_id, exp_date) ou (None, None) si doublon ignoré.
     """
     if replace:
@@ -244,7 +245,10 @@ def insert_movement(conn, item_id, op_type, qty, row_date, shelf_life_days, sour
         if lot_exists(conn, item_id, row_date, source, qty):
             return None, None  # doublon ignoré
 
-    exp_date = (date.fromisoformat(row_date) + timedelta(days=shelf_life_days)).isoformat()
+    if dlc_date:
+        exp_date = dlc_date
+    else:
+        exp_date = (date.fromisoformat(row_date) + timedelta(days=shelf_life_days)).isoformat()
     cur = conn.execute("""
         INSERT INTO stock_lots (item_id, quantity, remaining_quantity,
                                 entry_date, expiration_date, status, source)
@@ -399,10 +403,13 @@ def _import_wide(df, wide_cols):
     """
     Traite un fichier 'état de stocks' (une ligne par article, colonnes multiples).
     La date du rapport vient du paramètre POST 'report_date'.
+    La date DLC vient du paramètre POST 'dlc_date' (saisie manuelle par l'utilisateur).
     Le mode vient de 'import_mode': 'ignore' (défaut) ou 'replace'.
     """
     report_date_raw = request.form.get('report_date', '').strip()
     report_date = parse_date_fr(report_date_raw) if report_date_raw else date.today().isoformat()
+    dlc_date_raw = request.form.get('dlc_date', '').strip()
+    dlc_date = parse_date_fr(dlc_date_raw) if dlc_date_raw else None
     import_mode = request.form.get('import_mode', 'ignore')
     replace = (import_mode == 'replace')
 
@@ -436,7 +443,8 @@ def _import_wide(df, wide_cols):
                 if qty_init > 0:
                     lot_id, exp = insert_movement(
                         conn, item['id'], 'IN', qty_init, report_date,
-                        item['shelf_life_days'], source='excel_init', replace=replace)
+                        item['shelf_life_days'], source='excel_init', replace=replace,
+                        dlc_date=dlc_date)
                     if lot_id is None:
                         was_skipped = True
                         ops_done.append(f'Stock initial {qty_init} → déjà importé (ignoré)')
@@ -449,7 +457,8 @@ def _import_wide(df, wide_cols):
                 if qty_in > 0:
                     lot_id, exp = insert_movement(
                         conn, item['id'], 'IN', qty_in, report_date,
-                        item['shelf_life_days'], source='excel', replace=replace)
+                        item['shelf_life_days'], source='excel', replace=replace,
+                        dlc_date=dlc_date)
                     if lot_id is None:
                         was_skipped = True
                         ops_done.append(f'Entrée {qty_in} → déjà importée (ignorée)')
@@ -462,7 +471,8 @@ def _import_wide(df, wide_cols):
                 if qty_prod > 0:
                     lot_id, exp = insert_movement(
                         conn, item['id'], 'PRODUCTION', qty_prod, report_date,
-                        item['shelf_life_days'], source='excel_prod', replace=replace)
+                        item['shelf_life_days'], source='excel_prod', replace=replace,
+                        dlc_date=dlc_date)
                     if lot_id is None:
                         was_skipped = True
                         ops_done.append(f'Production {qty_prod} → déjà importée (ignorée)')
@@ -549,6 +559,8 @@ def _import_long(df):
 
     import_mode = request.form.get('import_mode', 'ignore')
     replace = (import_mode == 'replace')
+    dlc_date_raw = request.form.get('dlc_date', '').strip()
+    dlc_date = parse_date_fr(dlc_date_raw) if dlc_date_raw else None
 
     results = {'success': 0, 'skipped': 0, 'errors': [], 'details': [], 'skipped_details': [],
                'format': 'mouvements', 'mode': import_mode}
@@ -591,7 +603,7 @@ def _import_long(df):
             if op == 'IN':
                 lot_id, exp_date = insert_movement(
                     conn, item['id'], 'IN', qty, row_date, item['shelf_life_days'],
-                    replace=replace)
+                    replace=replace, dlc_date=dlc_date)
                 conn.commit()
                 if lot_id is None:
                     results['skipped'] += 1
@@ -616,7 +628,7 @@ def _import_long(df):
             elif op == 'PRODUCTION':
                 lot_id, exp_date = insert_movement(
                     conn, item['id'], 'PRODUCTION', qty, row_date, item['shelf_life_days'],
-                    source='excel_prod', replace=replace)
+                    source='excel_prod', replace=replace, dlc_date=dlc_date)
                 if lot_id is None:
                     results['skipped'] += 1
                     results['skipped_details'].append(
