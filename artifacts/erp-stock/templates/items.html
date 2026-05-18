@@ -10,10 +10,10 @@
     <div class="table-wrap">
         <table class="table">
             <thead>
-                <tr><th>Nom</th><th>Type</th><th>DLC par défaut</th><th>Prochaine DLC (lots)</th><th>Stock minimum</th><th>Actions</th></tr>
+                <tr><th>Nom</th><th>Type</th><th>DLC</th><th>Stock minimum</th><th>Actions</th></tr>
             </thead>
             <tbody id="tbody-items">
-                <tr><td colspan="6" class="loading-cell">Chargement…</td></tr>
+                <tr><td colspan="5" class="loading-cell">Chargement…</td></tr>
             </tbody>
         </table>
     </div>
@@ -63,11 +63,10 @@ async function loadItems() {
     const data = await fetchJSON('/json/items');
     if (!data) return;
     const tbody = document.getElementById('tbody-items');
-    if (!data.length) { tbody.innerHTML = '<tr><td colspan="6" class="empty-cell">Aucun article</td></tr>'; return; }
+    if (!data.length) { tbody.innerHTML = '<tr><td colspan="5" class="empty-cell">Aucun article</td></tr>'; return; }
     tbody.innerHTML = data.map(item => `<tr>
         <td><strong>${item.name}</strong></td>
         <td><span class="badge badge-type-${item.type.toLowerCase()}">${item.type}</span></td>
-        <td>${item.default_dlc ? `<span style="font-weight:600">${item.default_dlc}</span>` : '<span style="color:#9ca3af">—</span>'}</td>
         <td>${item.next_dlc ? `<span style="font-weight:600;color:#2d6a4f">${item.next_dlc}</span>` : '<span style="color:#9ca3af">—</span>'}</td>
         <td>${item.minimum_stock}</td>
         <td>
