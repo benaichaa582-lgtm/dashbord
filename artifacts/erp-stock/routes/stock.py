@@ -25,7 +25,7 @@ def api_stock():
                - COALESCE(SUM(CASE WHEN sm.type IN('OUT','CONSUMPTION') THEN sm.quantity ELSE 0 END),0) as stock_actuel,
                COUNT(DISTINCT CASE WHEN sl.status='VALID' AND sl.remaining_quantity>0 THEN sl.id END) as lots_valides,
                COUNT(DISTINCT CASE WHEN sl.status='EXPIRED' AND sl.remaining_quantity>0 THEN sl.id END) as lots_expires,
-               MIN(CASE WHEN sl.status='VALID' AND sl.remaining_quantity>0 AND (sl.archived=0 OR sl.archived IS NULL) THEN sl.expiration_date END) as next_dlc
+               i.default_dlc as next_dlc
         FROM items i
         LEFT JOIN stock_movements sm ON sm.item_id=i.id
         LEFT JOIN stock_lots sl ON sl.item_id=i.id

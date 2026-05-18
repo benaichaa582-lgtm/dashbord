@@ -52,13 +52,20 @@ def update_item(item_id):
     data = request.get_json()
     conn = get_db()
     try:
+        new_dlc = data.get('default_dlc') or None
         conn.execute("""
             UPDATE items SET name=?, type=?, minimum_stock=?, default_dlc=?
             WHERE id=?
         """, (data['name'].strip(), data.get('type', 'RAW'),
               float(data.get('minimum_stock', 0)),
-              data.get('default_dlc') or None,
+              new_dlc,
               item_id))
+        # Mettre à jour automatiquement tous les lots actifs avec la nouvelle DLC
+        if new_dlc:
+            conn.execute("""
+                UPDATE stock_lots SET expiration_date=?
+                WHERE item_id=? AND status='VALID' AND (archived=0 OR archived IS NULL)
+            """, (new_dlc, item_id))
         conn.commit()
         conn.close()
         return jsonify({'success': True})
