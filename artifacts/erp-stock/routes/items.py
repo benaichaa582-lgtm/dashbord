@@ -53,6 +53,8 @@ def update_item(item_id):
     conn = get_db()
     try:
         new_dlc = data.get('default_dlc') or None
+        conn.isolation_level = None  # autocommit — on gère manuellement
+        conn.execute("BEGIN")
         conn.execute("""
             UPDATE items SET name=?, type=?, minimum_stock=?, default_dlc=?
             WHERE id=?
@@ -60,16 +62,19 @@ def update_item(item_id):
               float(data.get('minimum_stock', 0)),
               new_dlc,
               item_id))
-        # Mettre à jour automatiquement tous les lots actifs avec la nouvelle DLC
         if new_dlc:
             conn.execute("""
                 UPDATE stock_lots SET expiration_date=?
                 WHERE item_id=? AND status='VALID' AND (archived=0 OR archived IS NULL)
             """, (new_dlc, item_id))
-        conn.commit()
+        conn.execute("COMMIT")
         conn.close()
         return jsonify({'success': True})
     except Exception as e:
+        try:
+            conn.execute("ROLLBACK")
+        except Exception:
+            pass
         conn.close()
         return jsonify({'error': str(e)}), 400
 
