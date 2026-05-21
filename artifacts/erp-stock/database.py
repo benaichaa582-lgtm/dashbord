@@ -101,6 +101,13 @@ def init_db():
     except Exception:
         pass
 
+    # Migration : ajouter lot_number à stock_lots si manquant
+    try:
+        cur.execute("ALTER TABLE stock_lots ADD COLUMN lot_number TEXT")
+        conn.commit()
+    except Exception:
+        pass
+
     conn.commit()
     conn.close()
 

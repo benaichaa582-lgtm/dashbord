@@ -27,7 +27,7 @@ def api_lots():
     today = date.today().isoformat()
 
     query = """
-        SELECT sl.id, i.name as item_name, i.type as item_type, sl.quantity,
+        SELECT sl.id, sl.lot_number, i.name as item_name, i.type as item_type, sl.quantity,
                sl.remaining_quantity, sl.entry_date, sl.expiration_date, sl.status,
                sl.source, sl.archived,
                (julianday(sl.expiration_date) - julianday(?)) as days_left
@@ -71,7 +71,7 @@ def api_lots_expiration():
     show_archived = request.args.get('archived', '0') == '1'
 
     query = """
-        SELECT sl.id, i.id as item_id, i.name as item_name, i.type as item_type,
+        SELECT sl.id, sl.lot_number, i.id as item_id, i.name as item_name, i.type as item_type,
                sl.quantity, sl.remaining_quantity, sl.entry_date, sl.expiration_date,
                sl.status, sl.source, sl.archived,
                CAST(julianday(sl.expiration_date) - julianday(?) AS INTEGER) as days_left
@@ -133,6 +133,17 @@ def api_lots_expiration():
         'items': [dict(i) for i in items],
         'archived_count': archived_count,
     })
+
+
+@lots_bp.route('/json/lots/<int:lot_id>/lot-number', methods=['PUT'])
+def update_lot_number(lot_id):
+    data = request.get_json()
+    lot_number = (data.get('lot_number') or '').strip() or None
+    conn = get_db()
+    conn.execute("UPDATE stock_lots SET lot_number=? WHERE id=?", (lot_number, lot_id))
+    conn.commit()
+    conn.close()
+    return jsonify({'success': True})
 
 
 @lots_bp.route('/json/lots/<int:lot_id>/archive', methods=['POST'])
