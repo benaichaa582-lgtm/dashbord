@@ -269,6 +269,7 @@ async function archiveAllExpired() {
 }
 
 loadExpiration();
+window.pageRefresh = loadExpiration;
 </script>
 <style>
 .row-expired  { background: #fef2f2 !important; }

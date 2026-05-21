@@ -63,3 +63,33 @@ document.addEventListener('keydown', e => {
         document.querySelectorAll('.modal-overlay').forEach(m => m.classList.add('hidden'));
     }
 });
+
+// ─── Synchronisation inter-pages ───────────────────────────────────────────
+// Chaque page déclare window.pageRefresh = maFonctionDeChargement
+// Ce mécanisme appelle automatiquement cette fonction quand :
+//   1. L'utilisateur revient sur l'onglet (visibilitychange)
+//   2. L'utilisateur revient sur la page (pageshow)
+//   3. Toutes les 60 secondes (polling de fond)
+// Ainsi tout changement fait sur une autre page est reflété immédiatement.
+
+let _refreshTimer = null;
+
+function _doRefresh() {
+    if (typeof window.pageRefresh === 'function') {
+        window.pageRefresh();
+    }
+}
+
+document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) _doRefresh();
+});
+
+window.addEventListener('pageshow', () => {
+    _doRefresh();
+});
+
+function _startPolling() {
+    if (_refreshTimer) clearInterval(_refreshTimer);
+    _refreshTimer = setInterval(_doRefresh, 60000);
+}
+_startPolling();

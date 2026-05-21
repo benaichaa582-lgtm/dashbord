@@ -221,6 +221,6 @@ async function loadDashboard() {
 }
 
 loadDashboard();
-setInterval(loadDashboard, 60000);
+window.pageRefresh = loadDashboard;
 </script>
 {% endblock %}
