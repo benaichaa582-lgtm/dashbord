@@ -230,7 +230,8 @@ def delete_lots_for_item_date(conn, item_id, entry_date, sources):
 
 
 def insert_movement(conn, item_id, op_type, qty, row_date, shelf_life_days, source='excel',
-                    replace=False, check_duplicate=True, dlc_date=None, default_dlc=None):
+                    replace=False, check_duplicate=True, dlc_date=None, default_dlc=None,
+                    lot_number=None):
     """
     Insère un lot + mouvement.
     - Si check_duplicate=True et le lot existe déjà → retourne (None, None) sans insérer.
@@ -253,9 +254,9 @@ def insert_movement(conn, item_id, op_type, qty, row_date, shelf_life_days, sour
         exp_date = (date.fromisoformat(row_date) + timedelta(days=shelf_life_days)).isoformat()
     cur = conn.execute("""
         INSERT INTO stock_lots (item_id, quantity, remaining_quantity,
-                                entry_date, expiration_date, status, source)
-        VALUES (?, ?, ?, ?, ?, 'VALID', ?)
-    """, (item_id, qty, qty, row_date, exp_date, source))
+                                entry_date, expiration_date, status, source, lot_number)
+        VALUES (?, ?, ?, ?, ?, 'VALID', ?, ?)
+    """, (item_id, qty, qty, row_date, exp_date, source, lot_number or None))
     lot_id = cur.lastrowid
     conn.execute("""
         INSERT INTO stock_movements (item_id, lot_id, type, quantity, date, source)
@@ -367,6 +368,92 @@ def api_import():
         return _import_long(df)
 
 
+@import_bp.route('/json/import/parse-articles', methods=['POST'])
+def api_parse_articles():
+    """Parse le fichier et retourne la liste des articles avec leurs quantités IN — sans enregistrer."""
+    import json as _json
+    if 'file' not in request.files:
+        return jsonify({'error': 'Aucun fichier fourni'}), 400
+    f = request.files['file']
+    ext = os.path.splitext(f.filename)[1].lower()
+    if ext not in ('.xlsx', '.xls', '.csv'):
+        return jsonify({'error': 'Format non supporté'}), 400
+    filepath = os.path.join(current_app.config['UPLOAD_FOLDER'], 'parse_' + f.filename)
+    f.save(filepath)
+    try:
+        df, _ = load_excel_smart(filepath, ext)
+    except Exception as e:
+        return jsonify({'error': str(e)}), 400
+
+    wide_cols = detect_wide_format(df)
+
+    conn = get_db()
+    items_db = {str(r['name']).upper(): dict(r)
+                for r in conn.execute('SELECT id, name, default_dlc FROM items').fetchall()}
+    conn.close()
+
+    articles = []
+
+    if wide_cols:
+        col_article       = wide_cols.get('article')
+        col_stock_initial = wide_cols.get('stock_initial')
+        col_entree        = wide_cols.get('entree')
+        col_production    = wide_cols.get('production')
+
+        for _, row in df.iterrows():
+            art_name = str(row.get(col_article, '')).strip() if col_article else ''
+            if not art_name or art_name.lower() in ('nan', 'none', '', '#'):
+                continue
+            qty_init = safe_qty(row.get(col_stock_initial, 0)) if col_stock_initial else 0
+            qty_in   = safe_qty(row.get(col_entree, 0))        if col_entree        else 0
+            qty_prod = safe_qty(row.get(col_production, 0))    if col_production    else 0
+            if qty_init > 0 or qty_in > 0 or qty_prod > 0:
+                item_db = items_db.get(art_name.upper(), {})
+                articles.append({
+                    'article':     art_name,
+                    'qty_init':    qty_init,
+                    'qty_in':      qty_in,
+                    'qty_prod':    qty_prod,
+                    'current_dlc': item_db.get('default_dlc') or '',
+                })
+    else:
+        col_article = detect_column(df, COLUMN_ALIASES['article'])
+        col_op      = detect_column(df, COLUMN_ALIASES['operation'])
+        col_qte     = detect_column(df, COLUMN_ALIASES['quantite'])
+        if not (col_article and col_op and col_qte):
+            return jsonify({'error': 'Colonnes article / opération / quantité introuvables'}), 400
+        seen = {}
+        for _, row in df.iterrows():
+            art_name = str(row.get(col_article, '')).strip()
+            if not art_name or art_name.lower() in ('nan', 'none', ''):
+                continue
+            op = normalize_operation(row.get(col_op, ''))
+            if op not in ('IN', 'PRODUCTION'):
+                continue
+            qty = safe_qty(row.get(col_qte, 0))
+            if qty <= 0:
+                continue
+            if art_name not in seen:
+                item_db = items_db.get(art_name.upper(), {})
+                seen[art_name] = {
+                    'article':     art_name,
+                    'qty_init':    0,
+                    'qty_in':      0,
+                    'qty_prod':    0,
+                    'current_dlc': item_db.get('default_dlc') or '',
+                }
+            if op == 'IN':
+                seen[art_name]['qty_in'] += qty
+            else:
+                seen[art_name]['qty_prod'] += qty
+        articles = list(seen.values())
+
+    return jsonify({
+        'articles': articles,
+        'format':   'etat_stocks' if wide_cols else 'mouvements',
+    })
+
+
 @import_bp.route('/json/import/preview', methods=['POST'])
 def api_import_preview():
     """Prévisualise le fichier sans importer : colonnes détectées + premières lignes."""
@@ -407,13 +494,19 @@ def _import_wide(df, wide_cols):
     La date du rapport vient du paramètre POST 'report_date'.
     La date DLC vient du paramètre POST 'dlc_date' (saisie manuelle par l'utilisateur).
     Le mode vient de 'import_mode': 'ignore' (défaut) ou 'replace'.
+    Les overrides par article viennent de 'lot_overrides' (JSON).
     """
+    import json as _json
     report_date_raw = request.form.get('report_date', '').strip()
     report_date = parse_date_fr(report_date_raw) if report_date_raw else date.today().isoformat()
     dlc_date_raw = request.form.get('dlc_date', '').strip()
     dlc_date = parse_date_fr(dlc_date_raw) if dlc_date_raw else None
     import_mode = request.form.get('import_mode', 'ignore')
     replace = (import_mode == 'replace')
+    try:
+        lot_overrides = _json.loads(request.form.get('lot_overrides', '{}'))
+    except Exception:
+        lot_overrides = {}
 
     col_article       = wide_cols.get('article')
     col_gamme         = wide_cols.get('gamme')
@@ -439,6 +532,12 @@ def _import_wide(df, wide_cols):
             ops_done = []
             was_skipped = False
 
+            # ── Override par article ───────────────────────────────────────
+            art_override   = lot_overrides.get(article_name, {})
+            art_dlc_raw    = art_override.get('dlc_date', '')
+            art_dlc        = parse_date_fr(art_dlc_raw) if art_dlc_raw else dlc_date
+            art_lot_number = art_override.get('lot_number') or None
+
             # ── Stock initial → lot d'ouverture ───────────────────────────
             if col_stock_initial:
                 qty_init = safe_qty(row.get(col_stock_initial, 0))
@@ -446,7 +545,8 @@ def _import_wide(df, wide_cols):
                     lot_id, exp = insert_movement(
                         conn, item['id'], 'IN', qty_init, report_date,
                         item['shelf_life_days'], source='excel_init', replace=replace,
-                        dlc_date=dlc_date, default_dlc=item.get('default_dlc'))
+                        dlc_date=art_dlc, default_dlc=item.get('default_dlc'),
+                        lot_number=art_lot_number)
                     if lot_id is None:
                         was_skipped = True
                         ops_done.append(f'Stock initial {qty_init} → déjà importé (ignoré)')
@@ -460,7 +560,8 @@ def _import_wide(df, wide_cols):
                     lot_id, exp = insert_movement(
                         conn, item['id'], 'IN', qty_in, report_date,
                         item['shelf_life_days'], source='excel', replace=replace,
-                        dlc_date=dlc_date, default_dlc=item.get('default_dlc'))
+                        dlc_date=art_dlc, default_dlc=item.get('default_dlc'),
+                        lot_number=art_lot_number)
                     if lot_id is None:
                         was_skipped = True
                         ops_done.append(f'Entrée {qty_in} → déjà importée (ignorée)')
@@ -474,7 +575,8 @@ def _import_wide(df, wide_cols):
                     lot_id, exp = insert_movement(
                         conn, item['id'], 'PRODUCTION', qty_prod, report_date,
                         item['shelf_life_days'], source='excel_prod', replace=replace,
-                        dlc_date=dlc_date, default_dlc=item.get('default_dlc'))
+                        dlc_date=art_dlc, default_dlc=item.get('default_dlc'),
+                        lot_number=art_lot_number)
                     if lot_id is None:
                         was_skipped = True
                         ops_done.append(f'Production {qty_prod} → déjà importée (ignorée)')
@@ -541,6 +643,7 @@ def _import_long(df):
     Traite un fichier de mouvements (une ligne = un mouvement).
     Colonnes requises: date, article, quantite, operation.
     """
+    import json as _json
     col_date    = detect_column(df, COLUMN_ALIASES['date'])
     col_article = detect_column(df, COLUMN_ALIASES['article'])
     col_qte     = detect_column(df, COLUMN_ALIASES['quantite'])
@@ -563,6 +666,10 @@ def _import_long(df):
     replace = (import_mode == 'replace')
     dlc_date_raw = request.form.get('dlc_date', '').strip()
     dlc_date = parse_date_fr(dlc_date_raw) if dlc_date_raw else None
+    try:
+        lot_overrides = _json.loads(request.form.get('lot_overrides', '{}'))
+    except Exception:
+        lot_overrides = {}
 
     results = {'success': 0, 'skipped': 0, 'errors': [], 'details': [], 'skipped_details': [],
                'format': 'mouvements', 'mode': import_mode}
@@ -602,10 +709,16 @@ def _import_long(df):
 
             item = get_or_create_item(conn, article_name)
 
+            # Override par article
+            art_ov     = lot_overrides.get(article_name, {})
+            art_dlc    = parse_date_fr(art_ov.get('dlc_date', '')) if art_ov.get('dlc_date') else dlc_date
+            art_lot_no = art_ov.get('lot_number') or None
+
             if op == 'IN':
                 lot_id, exp_date = insert_movement(
                     conn, item['id'], 'IN', qty, row_date, item['shelf_life_days'],
-                    replace=replace, dlc_date=dlc_date, default_dlc=item.get('default_dlc'))
+                    replace=replace, dlc_date=art_dlc, default_dlc=item.get('default_dlc'),
+                    lot_number=art_lot_no)
                 conn.commit()
                 if lot_id is None:
                     results['skipped'] += 1
@@ -630,7 +743,8 @@ def _import_long(df):
             elif op == 'PRODUCTION':
                 lot_id, exp_date = insert_movement(
                     conn, item['id'], 'PRODUCTION', qty, row_date, item['shelf_life_days'],
-                    source='excel_prod', replace=replace, dlc_date=dlc_date, default_dlc=item.get('default_dlc'))
+                    source='excel_prod', replace=replace, dlc_date=art_dlc,
+                    default_dlc=item.get('default_dlc'), lot_number=art_lot_no)
                 if lot_id is None:
                     results['skipped'] += 1
                     results['skipped_details'].append(

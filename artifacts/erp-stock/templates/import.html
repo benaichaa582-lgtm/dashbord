@@ -10,12 +10,15 @@
     <div class="card">
         <div class="card-header"><h3>Importer un fichier Excel</h3></div>
         <div class="card-body">
+
+            <!-- Étape 1 : sélection fichier -->
             <div class="drop-zone" id="drop-zone">
                 <div class="drop-icon">
                     <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2">
-                        <rect x="8" y="4" width="38" height="48" rx="3"/><path d="M38 4v14h14"/>
-                        <path d="M46 44v12M40 50l6-6 6 6"/>
-                        <line x1="16" y1="24" x2="34" y2="24"/><line x1="16" y1="32" x2="34" y2="32"/>
+                        <rect x="8" y="4" width="38" height="48" rx="3"/>
+                        <path d="M38 4v14h14"/><path d="M46 44v12M40 50l6-6 6 6"/>
+                        <line x1="16" y1="24" x2="34" y2="24"/>
+                        <line x1="16" y1="32" x2="34" y2="32"/>
                         <line x1="16" y1="40" x2="28" y2="40"/>
                     </svg>
                 </div>
@@ -25,6 +28,7 @@
                 <button class="btn btn-primary" onclick="document.getElementById('file-input').click()">Choisir un fichier</button>
             </div>
 
+            <!-- Fichier sélectionné + options -->
             <div id="file-selected" class="file-selected hidden">
                 <div class="file-info">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="24">
@@ -35,7 +39,7 @@
                     <button onclick="clearFile()" class="btn-icon">✕</button>
                 </div>
 
-                <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;margin:12px 0">
+                <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0">
                     <div class="form-group">
                         <label for="report-date" style="font-weight:600;font-size:.85rem;display:block;margin-bottom:4px">
                             Date du rapport <span style="color:#718096;font-weight:400">(état de stocks)</span>
@@ -43,15 +47,6 @@
                         <input type="date" id="report-date" class="form-control"
                                style="padding:6px 10px;border:1px solid #e2e8f0;border-radius:6px;width:100%"
                                value="{{ today }}">
-                    </div>
-                    <div class="form-group">
-                        <label for="dlc-date" style="font-weight:600;font-size:.85rem;display:block;margin-bottom:4px">
-                            Date DLC <span style="color:#718096;font-weight:400">(optionnelle)</span>
-                        </label>
-                        <input type="date" id="dlc-date" class="form-control"
-                               style="padding:6px 10px;border:1px solid #e2e8f0;border-radius:6px;width:100%"
-                               placeholder="JJ/MM/AAAA">
-                        <p style="font-size:.73rem;color:#718096;margin-top:3px">Laissez vide pour calcul auto</p>
                     </div>
                     <div class="form-group">
                         <label style="font-weight:600;font-size:.85rem;display:block;margin-bottom:4px">
@@ -73,22 +68,34 @@
                     </div>
                 </div>
 
-                <div style="display:flex;gap:10px;flex-wrap:wrap">
-                    <button class="btn btn-secondary" id="btn-preview" onclick="previewFile()">
-                        🔍 Vérifier le fichier
-                    </button>
-                    <button class="btn btn-primary btn-lg" id="btn-import" onclick="importFile()" disabled>
+                <!-- Étape 1 : bouton Analyser -->
+                <div id="step1-actions" style="display:flex;gap:10px;flex-wrap:wrap">
+                    <button class="btn btn-primary btn-lg" id="btn-parse" onclick="parseArticles()">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18">
-                            <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/>
-                            <polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>
+                            <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
                         </svg>
-                        Importer maintenant
+                        Analyser le fichier
                     </button>
                 </div>
 
-                <div id="preview-box" class="hidden" style="margin-top:14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:14px"></div>
+                <!-- Étape 2 : tableau de confirmation -->
+                <div id="confirm-step" class="hidden" style="margin-top:18px">
+                    <div id="articles-table-container"></div>
+                    <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px">
+                        <button class="btn btn-secondary" onclick="backToStep1()">← Modifier</button>
+                        <button class="btn btn-primary btn-lg" id="btn-import" onclick="importFile()">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18">
+                                <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/>
+                                <polyline points="17 8 12 3 7 8"/>
+                                <line x1="12" y1="3" x2="12" y2="15"/>
+                            </svg>
+                            Confirmer et importer
+                        </button>
+                    </div>
+                </div>
             </div>
 
+            <!-- Barre de progression -->
             <div id="import-progress" class="progress-container hidden">
                 <div class="progress-bar-wrap">
                     <div class="progress-bar" id="progress-bar"></div>
@@ -101,7 +108,6 @@
     <div class="card">
         <div class="card-header"><h3>Formats supportés</h3></div>
         <div class="card-body">
-
             <p style="font-weight:600;color:#2d6a4f;margin-bottom:6px">
                 ✅ Format 1 — État de stocks (votre format EDDIK)
             </p>
@@ -123,9 +129,7 @@
                     </tbody>
                 </table>
             </div>
-
             <hr style="margin:16px 0;border:none;border-top:1px solid #e2e8f0">
-
             <p style="font-weight:600;color:#2b4c8c;margin-bottom:6px">
                 📋 Format 2 — Mouvements (une ligne = une opération)
             </p>
@@ -142,7 +146,6 @@
                     </tbody>
                 </table>
             </div>
-
             <div class="info-box">
                 <p><strong>Logique FIFO automatique :</strong></p>
                 <ul>
@@ -168,10 +171,40 @@
 {% endblock %}
 
 {% block scripts %}
+<style>
+.articles-confirm-table { width:100%; border-collapse:collapse; font-size:.85rem; }
+.articles-confirm-table th {
+    background:#f1f5f9; padding:8px 10px; text-align:left;
+    font-weight:600; color:#374151; border-bottom:2px solid #e2e8f0;
+    white-space:nowrap;
+}
+.articles-confirm-table td { padding:7px 10px; border-bottom:1px solid #f0f0f0; vertical-align:middle; }
+.articles-confirm-table tr:hover td { background:#f8fafc; }
+.articles-confirm-table .qty-cell { color:#374151; font-weight:600; text-align:right; }
+.articles-confirm-table .qty-zero { color:#cbd5e0; font-weight:400; }
+.lot-input-field {
+    border:1px solid #d1d5db; border-radius:5px; padding:5px 8px;
+    width:130px; font-size:.82rem; transition:border-color .15s;
+}
+.lot-input-field:focus { outline:none; border-color:#3b82f6; box-shadow:0 0 0 2px rgba(59,130,246,.15); }
+.dlc-input-field {
+    border:1px solid #d1d5db; border-radius:5px; padding:5px 8px;
+    font-size:.82rem; transition:border-color .15s;
+}
+.dlc-input-field:focus { outline:none; border-color:#3b82f6; box-shadow:0 0 0 2px rgba(59,130,246,.15); }
+.confirm-banner {
+    background:linear-gradient(135deg,#eff6ff,#dbeafe);
+    border:1px solid #bfdbfe; border-radius:8px;
+    padding:12px 16px; margin-bottom:14px;
+    display:flex; align-items:center; gap:10px;
+    font-size:.88rem; color:#1e40af; font-weight:500;
+}
+</style>
 <script>
 const dropZone = document.getElementById('drop-zone');
 const fileInput = document.getElementById('file-input');
 let selectedFile = null;
+let parsedArticles = [];
 
 dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('drag-over'); });
 dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drag-over'));
@@ -187,91 +220,26 @@ function setFile(file) {
     document.getElementById('file-name').textContent = file.name;
     document.getElementById('file-selected').classList.remove('hidden');
     document.getElementById('drop-zone').style.display = 'none';
-    document.getElementById('preview-box').classList.add('hidden');
-    document.getElementById('btn-import').disabled = false;
-}
-
-async function previewFile() {
-    if (!selectedFile) return;
-    const btn = document.getElementById('btn-preview');
-    const box = document.getElementById('preview-box');
-    btn.disabled = true;
-    btn.textContent = '⏳ Analyse…';
-    box.classList.add('hidden');
-
-    const formData = new FormData();
-    formData.append('file', selectedFile);
-
-    try {
-        const res = await fetch('/json/import/preview', { method: 'POST', body: formData });
-        const data = await res.json();
-
-        if (!res.ok) {
-            box.innerHTML = `<p style="color:#e53e3e"><strong>Erreur :</strong> ${data.error}</p>`;
-            box.classList.remove('hidden');
-            return;
-        }
-
-        const fmtLabel = data.format_detecte === 'etat_stocks'
-            ? '<span style="color:#2d6a4f;font-weight:700">✅ Format État de stocks (EDDIK)</span>'
-            : '<span style="color:#2b4c8c;font-weight:700">📋 Format Mouvements</span>';
-
-        // Tableau des colonnes mappées
-        const mapsHtml = Object.entries(data.colonnes_mappees || {}).map(([champ, col]) =>
-            `<tr><td style="color:#718096;font-size:.8rem">${champ}</td><td><strong>${col}</strong></td></tr>`
-        ).join('');
-
-        // Aperçu des premières lignes
-        const colsShort = data.colonnes.slice(0, 6);
-        const theadHtml = colsShort.map(c => `<th style="font-size:.75rem;white-space:nowrap">${c}</th>`).join('');
-        const tbodyHtml = (data.apercu || []).map(row =>
-            '<tr>' + colsShort.map(c => `<td style="font-size:.75rem">${row[c] ?? ''}</td>`).join('') + '</tr>'
-        ).join('');
-
-        box.innerHTML = `
-            <p style="margin-bottom:10px">${fmtLabel}
-               &nbsp;— <strong>${data.nb_lignes}</strong> lignes de données
-               &nbsp;— En-tête détectée à la ligne <strong>${data.ligne_entete + 1}</strong></p>
-            <details open style="margin-bottom:10px">
-                <summary style="cursor:pointer;font-size:.85rem;font-weight:600;color:#4a5568">Colonnes reconnues</summary>
-                <table style="margin-top:8px;width:100%;border-collapse:collapse">
-                    <thead><tr>
-                        <th style="text-align:left;font-size:.75rem;color:#718096;padding:2px 8px">Champ ERP</th>
-                        <th style="text-align:left;font-size:.75rem;color:#718096;padding:2px 8px">Colonne dans votre fichier</th>
-                    </tr></thead>
-                    <tbody>${mapsHtml || '<tr><td colspan="2" style="color:#e53e3e">Aucune colonne reconnue</td></tr>'}</tbody>
-                </table>
-            </details>
-            <details style="margin-bottom:10px">
-                <summary style="cursor:pointer;font-size:.85rem;font-weight:600;color:#4a5568">Aperçu des premières lignes</summary>
-                <div style="overflow-x:auto;margin-top:8px">
-                    <table style="border-collapse:collapse;width:100%">
-                        <thead><tr>${theadHtml}</tr></thead>
-                        <tbody>${tbodyHtml}</tbody>
-                    </table>
-                </div>
-            </details>
-            <p style="font-size:.8rem;color:#2d6a4f">
-                Si les données ci-dessus correspondent à votre fichier, cliquez <strong>Importer maintenant</strong>.
-            </p>`;
-        box.classList.remove('hidden');
-        document.getElementById('btn-import').disabled = false;
-
-    } catch(e) {
-        box.innerHTML = `<p style="color:#e53e3e">Erreur d'analyse : ${e.message}</p>`;
-        box.classList.remove('hidden');
-    } finally {
-        btn.disabled = false;
-        btn.textContent = '🔍 Vérifier le fichier';
-    }
+    document.getElementById('confirm-step').classList.add('hidden');
+    document.getElementById('step1-actions').style.display = 'flex';
+    document.getElementById('results-card').style.display = 'none';
+    parsedArticles = [];
 }
 
 function clearFile() {
     selectedFile = null;
     fileInput.value = '';
+    parsedArticles = [];
     document.getElementById('file-selected').classList.add('hidden');
     document.getElementById('drop-zone').style.display = '';
+    document.getElementById('confirm-step').classList.add('hidden');
     document.getElementById('results-card').style.display = 'none';
+}
+
+function backToStep1() {
+    document.getElementById('confirm-step').classList.add('hidden');
+    document.getElementById('step1-actions').style.display = 'flex';
+    parsedArticles = [];
 }
 
 function updateModeUI() {
@@ -290,8 +258,117 @@ function updateModeUI() {
     }
 }
 
+// ── Étape 1 : analyser le fichier ────────────────────────────────────────────
+async function parseArticles() {
+    if (!selectedFile) return;
+    const btn = document.getElementById('btn-parse');
+    btn.disabled = true;
+    btn.innerHTML = '<span style="opacity:.6">⏳ Analyse…</span>';
+
+    const fd = new FormData();
+    fd.append('file', selectedFile);
+
+    try {
+        const res  = await fetch('/json/import/parse-articles', { method:'POST', body:fd });
+        const data = await res.json();
+        if (!res.ok) {
+            showToast(data.error || 'Erreur lors de l\'analyse', 'error');
+            return;
+        }
+        parsedArticles = data.articles || [];
+        if (parsedArticles.length === 0) {
+            showToast('Aucun article avec entrée/stock initial détecté dans ce fichier.', 'warning');
+            return;
+        }
+        renderArticlesTable(parsedArticles, data.format);
+        document.getElementById('step1-actions').style.display = 'none';
+        document.getElementById('confirm-step').classList.remove('hidden');
+    } catch(e) {
+        showToast('Erreur d\'analyse : ' + e.message, 'error');
+    } finally {
+        btn.disabled = false;
+        btn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18">
+            <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+        </svg> Analyser le fichier`;
+    }
+}
+
+function renderArticlesTable(articles, fmt) {
+    const fmtLabel = fmt === 'etat_stocks'
+        ? '<strong style="color:#2d6a4f">✅ Format État de stocks</strong>'
+        : '<strong style="color:#2b4c8c">📋 Format Mouvements</strong>';
+
+    // Détermine quelles colonnes qty sont non nulles
+    const hasInit = articles.some(a => a.qty_init > 0);
+    const hasIn   = articles.some(a => a.qty_in   > 0);
+    const hasProd = articles.some(a => a.qty_prod  > 0);
+
+    let thead = '<tr><th style="min-width:160px">Article</th>';
+    if (hasInit) thead += '<th style="text-align:right">Stock initial</th>';
+    if (hasIn)   thead += '<th style="text-align:right">Entrée</th>';
+    if (hasProd) thead += '<th style="text-align:right">Production</th>';
+    thead += '<th>N° de lot <span style="font-weight:400;color:#718096">(optionnel)</span></th>';
+    thead += '<th>DLC <span style="font-weight:400;color:#718096">(date)</span></th></tr>';
+
+    const fmt2 = v => v > 0 ? v.toLocaleString('fr-FR') : '<span class="qty-zero">—</span>';
+
+    let tbody = articles.map((a, i) => {
+        const dlcVal = a.current_dlc || '';
+        const dlcTitle = a.current_dlc
+            ? `title="DLC par défaut de cet article : ${a.current_dlc}"`
+            : 'title="Aucune DLC définie pour cet article"';
+        let tr = `<tr>
+            <td style="font-weight:600;color:#1a202c">${a.article}</td>`;
+        if (hasInit) tr += `<td class="qty-cell">${fmt2(a.qty_init)}</td>`;
+        if (hasIn)   tr += `<td class="qty-cell">${fmt2(a.qty_in)}</td>`;
+        if (hasProd) tr += `<td class="qty-cell">${fmt2(a.qty_prod)}</td>`;
+        tr += `<td>
+            <input type="text" class="lot-input-field" data-idx="${i}"
+                   placeholder="ex: LOT-2026-001" autocomplete="off">
+        </td>
+        <td>
+            <input type="date" class="dlc-input-field" data-idx="${i}"
+                   value="${dlcVal}" ${dlcTitle}>
+        </td></tr>`;
+        return tr;
+    }).join('');
+
+    document.getElementById('articles-table-container').innerHTML = `
+        <div class="confirm-banner">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" style="flex-shrink:0">
+                <path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/>
+            </svg>
+            ${fmtLabel} — <strong>${articles.length}</strong> article(s) détecté(s).
+            Saisissez le <strong>N° de lot</strong> et la <strong>DLC</strong> pour chaque ligne, puis confirmez.
+        </div>
+        <div class="table-wrap">
+            <table class="articles-confirm-table">
+                <thead>${thead}</thead>
+                <tbody>${tbody}</tbody>
+            </table>
+        </div>
+        <p style="font-size:.78rem;color:#718096;margin-top:8px">
+            💡 La DLC est pré-remplie avec la valeur par défaut de l'article si elle existe.
+            Le N° de lot est facultatif.
+        </p>`;
+}
+
+// ── Étape 2 : confirmer et importer ─────────────────────────────────────────
 async function importFile() {
     if (!selectedFile) return;
+
+    // Collecter les valeurs lot_number + dlc_date par article
+    const lotInputs = document.querySelectorAll('.lot-input-field');
+    const dlcInputs = document.querySelectorAll('.dlc-input-field');
+    const overrides = {};
+    parsedArticles.forEach((a, i) => {
+        const lotVal = lotInputs[i] ? lotInputs[i].value.trim() : '';
+        const dlcVal = dlcInputs[i] ? dlcInputs[i].value.trim() : '';
+        if (lotVal || dlcVal) {
+            overrides[a.article] = { lot_number: lotVal, dlc_date: dlcVal };
+        }
+    });
+
     const btn = document.getElementById('btn-import');
     btn.disabled = true;
     document.getElementById('import-progress').classList.remove('hidden');
@@ -301,25 +378,21 @@ async function importFile() {
     formData.append('file', selectedFile);
     const reportDate = document.getElementById('report-date').value;
     if (reportDate) formData.append('report_date', reportDate);
-    const dlcDate = document.getElementById('dlc-date').value;
-    if (dlcDate) formData.append('dlc_date', dlcDate);
     const mode = document.querySelector('input[name="import_mode"]:checked').value;
     formData.append('import_mode', mode);
+    formData.append('lot_overrides', JSON.stringify(overrides));
 
     try {
-        const res = await fetch('/json/import', { method: 'POST', body: formData });
+        const res  = await fetch('/json/import', { method:'POST', body:formData });
         const data = await res.json();
         if (!res.ok) {
-            if (data.colonnes_manquantes) {
-                showColumnError(data);
-            } else {
-                showToast(data.error || 'Erreur serveur lors de l\'import', 'error');
-            }
+            if (data.colonnes_manquantes) showColumnError(data);
+            else showToast(data.error || 'Erreur serveur lors de l\'import', 'error');
             return;
         }
         showResults(data);
     } catch(e) {
-        showToast('Erreur lors de l\'import: ' + e.message, 'error');
+        showToast('Erreur lors de l\'import : ' + e.message, 'error');
     } finally {
         btn.disabled = false;
         document.getElementById('import-progress').classList.add('hidden');
@@ -329,16 +402,14 @@ async function importFile() {
 function showColumnError(data) {
     const card = document.getElementById('results-card');
     card.style.display = '';
-    const missing = data.colonnes_manquantes || [];
-    const detected = data.colonnes_detectees || [];
+    const missing  = data.colonnes_manquantes || [];
+    const detected = data.colonnes_detectees  || [];
     document.getElementById('results-summary').innerHTML =
         `<span class="badge badge-red">${missing.length} colonne(s) manquante(s)</span>`;
-
     const missHtml = missing.map(m => `<li><strong>${m}</strong></li>`).join('');
-    const detHtml = detected.length
+    const detHtml  = detected.length
         ? detected.map(c => `<code style="background:#f0f0f0;padding:2px 6px;border-radius:3px;margin:2px;display:inline-block">${c}</code>`).join(' ')
         : '<em>aucune colonne détectée</em>';
-
     document.getElementById('results-details').innerHTML = `
         <div class="info-box" style="border-left:4px solid #e53e3e;background:#fff5f5">
             <p><strong>Colonnes introuvables dans votre fichier :</strong></p>
@@ -348,7 +419,7 @@ function showColumnError(data) {
             <p style="margin-top:12px">Renommez vos colonnes selon les exemples ci-contre,
             ou <a href="/json/import/template" style="color:#2b6cb0;font-weight:600">téléchargez le modèle Excel</a>.</p>
         </div>`;
-    card.scrollIntoView({ behavior: 'smooth' });
+    card.scrollIntoView({ behavior:'smooth' });
 }
 
 function animateProgress() {
@@ -364,8 +435,7 @@ function animateProgress() {
 function showResults(data) {
     const card = document.getElementById('results-card');
     card.style.display = '';
-    const prog = document.getElementById('progress-bar');
-    prog.style.width = '100%';
+    document.getElementById('progress-bar').style.width = '100%';
 
     const errors   = data.errors   || [];
     const details  = data.details  || [];
@@ -409,11 +479,11 @@ function showResults(data) {
     document.getElementById('results-details').innerHTML = html || '<p style="color:#718096">Aucun résultat.</p>';
 
     if (success > 0) {
-        showToast(`Import réussi — ${success} nouvel(aux) article(s)${skipped > 0 ? `, ${skipped} ignoré(s)` : ''}`, 'success');
+        showToast(`Import réussi — ${success} article(s)${skipped > 0 ? `, ${skipped} ignoré(s)` : ''}`, 'success');
     } else if (skipped > 0) {
         showToast(`Toutes les données étaient déjà présentes (${skipped} ignorées). Utilisez "Remplacer" pour les écraser.`, 'warning');
     }
-    card.scrollIntoView({ behavior: 'smooth' });
+    card.scrollIntoView({ behavior:'smooth' });
 }
 </script>
 {% endblock %}
